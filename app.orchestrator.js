@@ -1,9 +1,20 @@
 /**
  * ORQUESTADOR DE BUJO ZEN
- * - Mapa de responsabilidades (core / features / ui)
- * - Bus de eventos y delegación de acciones
- * - Inicialización local-first (sin datos precargados)
- * - Error boundary global y registro de Service Worker offline
+ * Mapa de responsabilidades (core / features / ui):
+ * - core/: reloj, IndexedDB (normaliza respaldos heredados), schema.validator
+ *   (JSON plano o jerárquico) y sync.merge (fusión por ID/huella con taxonomía).
+ * - features/taxonomy.catalog.js: árbol Categoría -> Subcategoría -> Tipo,
+ *   Personalizado, rutas compactas "Cat > Sub > Tipo", filtros y shortLabel.
+ * - features/tasks.service.js: CRUD/lotes/flotantes y filtros por cualquier nivel.
+ * - features/analytics.heatmap.js: heatmap GitHub + desglose Categoría/Sub/Tipo/Energía.
+ * - features/prompt-generator.service.js: plantilla JSON para IA con taxonomía.
+ * - features/timeblock.planner.js, pomodoro.engine.js, ram-queue.service.js,
+ *   print.export.js: programación diaria, Pomodoro, RAM e impresión Carta.
+ * - ui/: vistas (board, calendario, analítica con drill-down, hojas imprimibles),
+ *   selectores en cascada (taxonomy.selectors.js) y estilos Minimalista-Zen.
+ * - sw.js: caché offline de todos los módulos; manifest.webmanifest: PWA.
+ * - Bus de eventos, delegación de acciones, inicialización local-first sin datos
+ *   precargados, error boundary de render y registro de Service Worker.
  */
 import { startLiveClock, formatTimeHMS, getTodayISO } from './core/clock.service.js';
 import { loadState, saveState } from './core/storage.indexeddb.js';
@@ -38,6 +49,11 @@ import { renderBoardView } from './ui/views.board.js';
 import { renderCalendarView, shiftCalendarAnchor } from './ui/views.calendar.js';
 import { renderAnalyticsView } from './ui/views.analytics.js';
 import { renderPrintHubView } from './ui/views.print-sheets.js';
+import {
+  renderTaxonomyFields,
+  syncTaxonomyFields,
+  readTaxonomyFields
+} from './ui/taxonomy.selectors.js';
 
 const ui = {
   view: 'today',
@@ -46,11 +62,21 @@ const ui = {
   calendarAnchor: getTodayISO(),
   mobileBoardTab: 'plan',
   floatingSearch: '',
-  floatingCategory: 'all'
+  floatingCategory: 'all',
+  analyticsCategory: '',
+  analyticsSubcategory: ''
 };
 
 let state = null;
 let lastPomNotify = false;
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 function showToast(msg) {
   const host = document.getElementById('toast-container');
@@ -89,7 +115,7 @@ function render() {
   try {
     if (ui.view === 'today') main.innerHTML = renderBoardView(state, ui);
     else if (ui.view === 'calendar') main.innerHTML = renderCalendarView(state, ui);
-    else if (ui.view === 'analytics') main.innerHTML = renderAnalyticsView(state);
+    else if (ui.view === 'analytics') main.innerHTML = renderAnalyticsView(state, ui);
     else if (ui.view === 'print') main.innerHTML = renderPrintHubView();
   } catch (err) {
     console.error('Error de renderizado:', err);
@@ -111,12 +137,6 @@ function openQuickCaptureModal() {
           <input id="capture-date" class="input" type="date" value="${ui.activeDate}" />
         </div>
         <div class="form-field">
-          <label>Categoría por defecto</label>
-          <select id="capture-cat" class="select">
-            ${cats.map((c) => `<option value="${c}">${c}</option>`).join('')}
-          </select>
-        </div>
-        <div class="form-field">
           <label>Energía</label>
           <select id="capture-energy" class="select">
             <option value="media">Media</option>
@@ -124,6 +144,7 @@ function openQuickCaptureModal() {
             <option value="baja">Baja</option>
           </select>
         </div>
+        ${renderTaxonomyFields('capture', {}, { categories: cats })}
         <div class="form-field" style="justify-content:flex-end;">
           <label class="flex-row"><input id="capture-floating" type="checkbox" /><span>Guardar como flotante</span></label>
         </div>
@@ -163,10 +184,6 @@ function openDayModal(dateISO) {
           <input id="dt-dur" class="input" type="number" min="5" max="720" value="30" />
         </div>
         <div class="form-field">
-          <label>Categoría</label>
-          <select id="dt-cat" class="select">${cats.map((c) => `<option value="${c}">${c}</option>`).join('')}</select>
-        </div>
-        <div class="form-field">
           <label>Energía</label>
           <select id="dt-energy" class="select">
             <option value="media">Media</option>
@@ -174,6 +191,7 @@ function openDayModal(dateISO) {
             <option value="baja">Baja</option>
           </select>
         </div>
+        ${renderTaxonomyFields('day', {}, { categories: cats })}
         <div class="form-field full">
           <label class="flex-row"><input id="dt-retro" type="checkbox" /><span>Registrar como retroactiva</span></label>
         </div>
@@ -207,6 +225,50 @@ function openDayModal(dateISO) {
         </div>
       </div>
     </div>
+  `);
+}
+
+function openEditTaskModal(taskId) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task) return;
+  const cats = getCategories(state);
+  const energies = [['media', 'Media'], ['alta', 'Alta'], ['baja', 'Baja']];
+  openModal('Editar tarea', `
+    <form id="edit-task-form" data-id="${esc(task.id)}" class="stack">
+      <div class="form-field">
+        <label for="et-title">Título</label>
+        <input id="et-title" class="input" type="text" required value="${esc(task.title)}" />
+      </div>
+      <div class="form-grid">
+        <div class="form-field">
+          <label for="et-date">Fecha (vacío = flotante)</label>
+          <input id="et-date" class="input" type="date" value="${esc(task.date || '')}" />
+        </div>
+        <div class="form-field">
+          <label for="et-time">Hora inicio</label>
+          <input id="et-time" class="input" type="time" value="${esc(task.startTime || '')}" />
+        </div>
+        <div class="form-field">
+          <label for="et-dur">Duración (min)</label>
+          <input id="et-dur" class="input" type="number" min="5" max="720" value="${Number(task.durationMin) || 30}" />
+        </div>
+        <div class="form-field">
+          <label for="et-energy">Energía</label>
+          <select id="et-energy" class="select">
+            ${energies.map(([value, label]) => `<option value="${value}" ${task.energy === value ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </div>
+        ${renderTaxonomyFields('edit', task, { categories: cats })}
+        <div class="form-field full">
+          <label for="et-notes">Notas</label>
+          <textarea id="et-notes" class="textarea" rows="2">${esc(task.notes || '')}</textarea>
+        </div>
+      </div>
+      <div class="flex-row" style="justify-content:flex-end;">
+        <button class="btn" type="button" data-action="close-modal">Cancelar</button>
+        <button class="btn btn-primary" type="submit">Guardar cambios</button>
+      </div>
+    </form>
   `);
 }
 
@@ -327,6 +389,12 @@ function bindEvents() {
       await commit(discardRamItem(state, el.dataset.id));
     } else if (action === 'open-day-modal') {
       openDayModal(el.dataset.date);
+    } else if (action === 'edit-task') {
+      openEditTaskModal(el.dataset.id);
+    } else if (action === 'analytics-drill') {
+      ui.analyticsCategory = el.dataset.category || '';
+      ui.analyticsSubcategory = el.dataset.subcategory || '';
+      render();
     } else if (action === 'cal-mode') {
       ui.calendarMode = el.dataset.mode;
       render();
@@ -384,6 +452,11 @@ function bindEvents() {
   });
 
   document.addEventListener('change', async (e) => {
+    if (e.target.matches('select[data-taxonomy-level]')) {
+      const container = e.target.closest('[data-taxonomy-fields]');
+      syncTaxonomyFields(container, e.target.dataset.taxonomyLevel);
+      return;
+    }
     if (e.target.dataset.action === 'toggle-flex') {
       await commit(toggleFlexibleWindow(state, e.target.dataset.date));
     }
@@ -419,11 +492,11 @@ function bindEvents() {
       const text = document.getElementById('capture-text').value;
       const isFloating = document.getElementById('capture-floating').checked;
       const dateVal = document.getElementById('capture-date').value || null;
-      const cat = document.getElementById('capture-cat').value;
+      const taxonomy = readTaxonomyFields(document.getElementById('capture-form'), 'capture');
       const energy = document.getElementById('capture-energy').value;
       const res = createBatchTasks(state, text, {
         date: isFloating ? null : dateVal,
-        category: cat,
+        ...taxonomy,
         energy
       });
       if (res.count > 0) {
@@ -435,12 +508,13 @@ function bindEvents() {
     if (e.target.id === 'day-task-form') {
       e.preventDefault();
       const dateISO = e.target.dataset.date;
+      const taxonomy = readTaxonomyFields(e.target, 'day');
       const res = createTask(state, {
         title: document.getElementById('dt-title').value,
         date: dateISO,
         startTime: document.getElementById('dt-time').value,
         durationMin: Number(document.getElementById('dt-dur').value || 30),
-        category: document.getElementById('dt-cat').value,
+        ...taxonomy,
         energy: document.getElementById('dt-energy').value,
         retroactive: document.getElementById('dt-retro').checked
       });
@@ -448,6 +522,24 @@ function bindEvents() {
         await commit(res.state);
         openDayModal(dateISO);
       }
+    }
+    if (e.target.id === 'edit-task-form') {
+      e.preventDefault();
+      const taskId = e.target.dataset.id;
+      const taxonomy = readTaxonomyFields(e.target, 'edit');
+      const dateVal = document.getElementById('et-date').value || null;
+      const nextState = updateTask(state, taskId, {
+        title: document.getElementById('et-title').value,
+        date: dateVal,
+        startTime: document.getElementById('et-time').value,
+        durationMin: Number(document.getElementById('et-dur').value || 30),
+        energy: document.getElementById('et-energy').value,
+        notes: document.getElementById('et-notes').value,
+        ...taxonomy
+      });
+      await commit(nextState);
+      closeModal();
+      showToast('Tarea actualizada.');
     }
   });
 }

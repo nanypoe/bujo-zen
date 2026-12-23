@@ -1,6 +1,8 @@
 /**
  * Persistencia Local-First en IndexedDB con fallback seguro a localStorage.
+ * Al cargar, Normaliza tareas heredadas (category plano) al esquema jerárquico.
  */
+import { normalizeTask } from './schema.validator.js';
 
 const DB_NAME = 'bujo-zen-db';
 const DB_VERSION = 1;
@@ -50,6 +52,14 @@ export function createEmptyState() {
   };
 }
 
+function normalizeLoadedState(data) {
+  const merged = { ...createEmptyState(), ...data };
+  merged.tasks = (merged.tasks || [])
+    .map((task) => normalizeTask(task))
+    .filter(Boolean);
+  return merged;
+}
+
 export async function loadState() {
   try {
     const db = await openDB();
@@ -61,7 +71,7 @@ export async function loadState() {
       req.onerror = () => reject(req.error);
     });
     if (data && typeof data === 'object') {
-      return { ...createEmptyState(), ...data };
+      return normalizeLoadedState(data);
     }
   } catch (_) {
     // Fallback a localStorage
@@ -72,7 +82,7 @@ export async function loadState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        return { ...createEmptyState(), ...parsed };
+        return normalizeLoadedState(parsed);
       }
     }
   } catch (_) {

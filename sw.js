@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bujo-zen-v1';
+const CACHE_NAME = 'bujo-zen-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './core/storage.indexeddb.js',
   './core/sync.merge.js',
   './features/tasks.service.js',
+  './features/taxonomy.catalog.js',
   './features/timeblock.planner.js',
   './features/pomodoro.engine.js',
   './features/ram-queue.service.js',
@@ -20,7 +21,8 @@ const ASSETS = [
   './ui/views.board.js',
   './ui/views.calendar.js',
   './ui/views.analytics.js',
-  './ui/views.print-sheets.js'
+  './ui/views.print-sheets.js',
+  './ui/taxonomy.selectors.js'
 ];
 
 self.addEventListener('install', (event) => {

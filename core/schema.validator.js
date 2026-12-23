@@ -1,6 +1,8 @@
 /**
- * Valida y normaliza JSON de respaldo o generado por IA (futuros, flotantes, retroactivos, shortLabel).
+ * Valida y normaliza JSON de respaldo o generado por IA (futuros, flotantes,
+ * retroactivos, shortLabel y jerarquía Categoría -> Subcategoría -> Tipo).
  */
+import { normalizeTaxonomy, buildShortLabel } from '../features/taxonomy.catalog.js';
 
 const VALID_ENERGY = new Set(['alta', 'media', 'baja']);
 const VALID_STATUS = new Set(['pending', 'done', 'cancelled']);
@@ -39,12 +41,13 @@ export function normalizeTask(raw) {
   const date = normalizeDate(raw.date || raw.fecha);
   const startTime = normalizeTime(raw.startTime || raw.hora || raw.inicio);
   const durationMin = Math.max(5, Math.min(720, Number(raw.durationMin || raw.duracion || raw.duration || 30) || 30));
-  const category = String(raw.category || raw.categoria || 'General').trim() || 'General';
+  const taxonomy = normalizeTaxonomy(raw);
   const energyRaw = String(raw.energy || raw.energia || 'media').toLowerCase().trim();
   const energy = VALID_ENERGY.has(energyRaw) ? energyRaw : 'media';
   const statusRaw = String(raw.status || raw.estado || (raw.completed ? 'done' : 'pending')).toLowerCase().trim();
   const status = VALID_STATUS.has(statusRaw) ? statusRaw : 'pending';
-  const shortLabel = String(raw.shortLabel || raw.etiquetaCorta || title.slice(0, 18)).trim().slice(0, 24);
+  const providedShortLabel = String(raw.shortLabel || raw.etiquetaCorta || '').trim();
+  const shortLabel = (providedShortLabel || buildShortLabel({ ...taxonomy, title })).slice(0, 24);
   const pomsPlanned = Math.max(1, Math.min(12, Number(raw.pomsPlanned || raw.pomodorosEstimados || Math.ceil(durationMin / 25)) || 1));
   const pomsDone = Math.max(0, Math.min(20, Number(raw.pomsDone || raw.pomodorosReales || 0) || 0));
 
@@ -55,7 +58,10 @@ export function normalizeTask(raw) {
     date, // null => tarea flotante (backlog)
     startTime,
     durationMin,
-    category,
+    category: taxonomy.category,
+    subcategory: taxonomy.subcategory,
+    type: taxonomy.type,
+    customLabel: taxonomy.customLabel,
     energy,
     status,
     retroactive: Boolean(raw.retroactive || raw.retroactiva || false),

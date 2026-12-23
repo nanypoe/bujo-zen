@@ -1,7 +1,12 @@
 /**
- * Analítica: Heatmap tipo GitHub + desglose por categoría y tipo de energía.
+ * Analítica: Heatmap tipo GitHub + desglose por Categoría, drill-down por
+ * Subcategoría y Tipo, además de energía (alta, media, baja).
  */
 import { addDaysISO, getTodayISO } from '../core/clock.service.js';
+import { resolveTaxonomy, normalizeKey } from './taxonomy.catalog.js';
+
+const SIN_SUBCATEGORIA = 'Sin subcategoría';
+const SIN_TIPO = 'Sin tipo';
 
 export function buildHeatmapData(state, days = 91) {
   const today = getTodayISO();
@@ -29,18 +34,80 @@ export function buildHeatmapData(state, days = 91) {
   return cells;
 }
 
+function matchesName(rawValue, label, wanted) {
+  if (!wanted || wanted === 'all') return true;
+  const key = normalizeKey(wanted);
+  return normalizeKey(rawValue) === key || normalizeKey(label) === key;
+}
+
+function addToBucket(map, key, extra, task) {
+  const prev = map.get(key) || { ...extra, total: 0, done: 0, minutes: 0, poms: 0 };
+  prev.total += 1;
+  if (task.status === 'done') prev.done += 1;
+  prev.minutes += task.durationMin || 0;
+  prev.poms += task.pomsDone || 0;
+  map.set(key, prev);
+}
+
 export function buildCategoryBreakdown(state) {
   const map = new Map();
-  for (const t of state.tasks || []) {
-    const cat = t.category || 'General';
-    const prev = map.get(cat) || { category: cat, total: 0, done: 0, minutes: 0, poms: 0 };
-    prev.total += 1;
-    if (t.status === 'done') prev.done += 1;
-    prev.minutes += t.durationMin || 0;
-    prev.poms += t.pomsDone || 0;
-    map.set(cat, prev);
+  for (const task of state.tasks || []) {
+    const tax = resolveTaxonomy(task);
+    addToBucket(map, tax.categoryLabel, { category: tax.categoryLabel }, task);
   }
-  return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  return Array.from(map.values()).sort((a, b) =>
+    b.total - a.total || a.category.localeCompare(b.category, 'es')
+  );
+}
+
+export function buildSubcategoryBreakdown(state, category = null) {
+  const categoryFilter = typeof category === 'object' && category
+    ? category.category
+    : category;
+  const map = new Map();
+  for (const task of state.tasks || []) {
+    const tax = resolveTaxonomy(task);
+    if (!matchesName(tax.category, tax.categoryLabel, categoryFilter)) continue;
+    const sub = tax.subcategoryLabel || SIN_SUBCATEGORIA;
+    addToBucket(map, `${tax.categoryLabel}||${sub}`, { category: tax.categoryLabel, subcategory: sub, label: sub }, task);
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    b.total - a.total || a.label.localeCompare(b.label, 'es')
+  );
+}
+
+export function buildTypeBreakdown(state, category = null, subcategory = null) {
+  let categoryFilter = category;
+  let subcategoryFilter = subcategory;
+  if (typeof category === 'object' && category) {
+    categoryFilter = category.category;
+    subcategoryFilter = category.subcategory;
+  }
+  const map = new Map();
+  for (const task of state.tasks || []) {
+    const tax = resolveTaxonomy(task);
+    if (!matchesName(tax.category, tax.categoryLabel, categoryFilter)) continue;
+    const sub = tax.subcategoryLabel || SIN_SUBCATEGORIA;
+    if (!matchesName(tax.subcategoryLabel, sub, subcategoryFilter)) continue;
+    const type = tax.typeLabel || SIN_TIPO;
+    addToBucket(map, `${tax.categoryLabel}||${sub}||${type}`, {
+      category: tax.categoryLabel,
+      subcategory: sub,
+      type,
+      label: type
+    }, task);
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    b.total - a.total || a.label.localeCompare(b.label, 'es')
+  );
+}
+
+export function buildTaxonomyBreakdown(state, filter = {}) {
+  return {
+    categories: buildCategoryBreakdown(state),
+    subcategories: buildSubcategoryBreakdown(state, filter.category || null),
+    types: buildTypeBreakdown(state, filter.category || null, filter.subcategory || null)
+  };
 }
 
 export function buildEnergyBreakdown(state) {

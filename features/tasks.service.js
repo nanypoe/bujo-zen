@@ -1,9 +1,15 @@
 /**
- * CRUD de tareas, flotantes, lotes, categorías, energía y retroactivas.
+ * CRUD de tareas, flotantes, lotes, categorías, energía y retroactivas,
+ * integrado con la taxonomía jerárquica Categoría -> Subcategoría -> Tipo.
  */
 import { makeId, normalizeTask } from '../core/schema.validator.js';
+import {
+  getCategoryNames,
+  resolveTaxonomy,
+  matchesTaxonomy
+} from './taxonomy.catalog.js';
 
-export const DEFAULT_CATEGORIES = ['Trabajo', 'Estudio', 'Salud', 'Personal', 'Creativo', 'Hogar'];
+export const DEFAULT_CATEGORIES = getCategoryNames();
 
 export function createTask(state, input) {
   const normalized = normalizeTask({ ...input, id: input.id || makeId('t') });
@@ -31,6 +37,9 @@ export function createBatchTasks(state, linesText, defaults = {}) {
     let startTime = defaults.startTime || '';
     let durationMin = defaults.durationMin || 30;
     let category = defaults.category || 'General';
+    let subcategory = defaults.subcategory ?? null;
+    let type = defaults.type ?? null;
+    let customLabel = defaults.customLabel ?? null;
     let title = line;
 
     const timeMatch = title.match(/\b(\d{1,2}:\d{2})\b/);
@@ -51,6 +60,9 @@ export function createBatchTasks(state, linesText, defaults = {}) {
     const catMatch = title.match(/#([\p{L}\p{N}_-]+)/u);
     if (catMatch) {
       category = catMatch[1];
+      subcategory = null;
+      type = null;
+      customLabel = null;
       title = title.replace(catMatch[0], '').trim();
     }
 
@@ -60,6 +72,9 @@ export function createBatchTasks(state, linesText, defaults = {}) {
       startTime,
       durationMin,
       category,
+      subcategory,
+      type,
+      customLabel,
       energy: defaults.energy || 'media',
       retroactive: Boolean(defaults.retroactive)
     });
@@ -76,8 +91,33 @@ export function createBatchTasks(state, linesText, defaults = {}) {
 }
 
 export function updateTask(state, taskId, patch) {
+  const touchedTaxonomy = ['category', 'subcategory', 'type', 'customLabel']
+    .some((key) => key in (patch || {}));
+
   const tasks = state.tasks.map((t) => {
     if (t.id !== taskId) return t;
+    if (touchedTaxonomy) {
+      const mergedRaw = { ...t, ...patch };
+      if ('category' in patch && patch.category !== t.category && !('subcategory' in patch) && !('type' in patch)) {
+        mergedRaw.subcategory = null;
+        mergedRaw.type = null;
+        mergedRaw.customLabel = null;
+      } else if ('subcategory' in patch && patch.subcategory !== t.subcategory && !('type' in patch)) {
+        mergedRaw.type = null;
+        mergedRaw.customLabel = null;
+      }
+      const before = resolveTaxonomy(t);
+      const after = resolveTaxonomy(mergedRaw);
+      const taxonomyChanged = before.category !== after.category
+        || before.subcategory !== after.subcategory
+        || before.type !== after.type
+        || before.customLabel !== after.customLabel;
+      if (!('shortLabel' in patch) && taxonomyChanged) mergedRaw.shortLabel = '';
+      const normalized = normalizeTask({ ...mergedRaw, id: t.id, createdAt: t.createdAt });
+      if (normalized) {
+        return { ...normalized, updatedAt: new Date().toISOString() };
+      }
+    }
     return {
       ...t,
       ...patch,
@@ -116,17 +156,16 @@ export function getCategories(state) {
   const set = new Set(DEFAULT_CATEGORIES);
   for (const t of state.tasks || []) {
     if (t.category) set.add(t.category);
+    const resolved = resolveTaxonomy(t);
+    if (resolved.categoryLabel) set.add(resolved.categoryLabel);
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
 }
 
-export function getFloatingTasks(state, { search = '', category = 'all' } = {}) {
-  const q = search.trim().toLowerCase();
+export function getFloatingTasks(state, { search = '', category = 'all', subcategory, type } = {}) {
   return (state.tasks || []).filter((t) => {
     if (t.date !== null) return false;
-    if (category !== 'all' && t.category !== category) return false;
-    if (q && !t.title.toLowerCase().includes(q) && !t.category.toLowerCase().includes(q)) return false;
-    return true;
+    return matchesTaxonomy(t, { search, category, subcategory, type });
   });
 }
 

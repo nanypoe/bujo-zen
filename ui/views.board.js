@@ -9,6 +9,7 @@ import { getCategories, getFloatingTasks, getTasksForDate } from '../features/ta
 import { getDaySettings, getWipStatus } from '../features/timeblock.planner.js';
 import { getPomodoroSnapshot, POMODORO_PRESETS } from '../features/pomodoro.engine.js';
 import { buildHeatmapData, buildCategoryBreakdown, buildEnergyBreakdown } from '../features/analytics.heatmap.js';
+import { resolveTaxonomy } from '../features/taxonomy.catalog.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -16,6 +17,21 @@ function esc(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function renderTaxonomyBadges(task) {
+  const tax = resolveTaxonomy(task);
+  return [
+    `<span class="badge badge-accent">${esc(tax.categoryLabel)}</span>`,
+    tax.subcategoryLabel ? `<span class="badge badge-sub">${esc(tax.subcategoryLabel)}</span>` : '',
+    tax.typeLabel ? `<span class="badge badge-type">${esc(tax.typeLabel)}</span>` : ''
+  ].filter(Boolean).join('');
+}
+
+function renderEditButton(task) {
+  return `<button class="icon-btn" type="button" data-action="edit-task" data-id="${esc(task.id)}" title="Editar tarea">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+  </button>`;
 }
 
 function renderPomDots(task) {
@@ -56,12 +72,13 @@ export function renderBoardView(state, ui) {
         <div>
           <div class="task-title">${esc(t.title)}</div>
           <div class="task-meta">
-            <span class="badge">${esc(t.category)}</span>
+            ${renderTaxonomyBadges(t)}
             <span>${t.durationMin}m</span>
             <span>Energía: ${esc(t.energy)}</span>
           </div>
         </div>
         <div class="task-actions">
+          ${renderEditButton(t)}
           <button class="icon-btn" type="button" data-action="move-to-today" data-id="${esc(t.id)}" title="Mover a Hoy">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </button>
@@ -98,12 +115,13 @@ export function renderBoardView(state, ui) {
             <div class="task-meta">
               ${t.startTime ? `<span class="badge badge-accent tabular">${esc(t.startTime)}–${esc(end)}</span>` : '<span class="badge">Sin hora</span>'}
               <span>${t.durationMin}m</span>
-              <span class="badge">${esc(t.category)}</span>
+              ${renderTaxonomyBadges(t)}
               ${t.retroactive ? '<span class="badge badge-amber">Retroactiva</span>' : ''}
               ${renderPomDots(t)}
             </div>
           </div>
           <div class="task-actions">
+            ${renderEditButton(t)}
             <button class="icon-btn" type="button" data-action="bind-pom" data-id="${esc(t.id)}" title="Enfocar en Pomodoro">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14.5 14.5"/><line x1="9" y1="2" x2="15" y2="2"/></svg>
             </button>

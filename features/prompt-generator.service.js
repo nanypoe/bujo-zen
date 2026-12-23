@@ -1,7 +1,9 @@
 /**
- * Genera un prompt JSON compatible para que una IA devuelva lotes de programación futura o flotantes.
+ * Genera un prompt JSON compatible para que una IA devuelva lotes de programación
+ * futura o flotantes con taxonomía Categoría -> Subcategoría -> Tipo.
  */
 import { getTodayISO, addDaysISO } from '../core/clock.service.js';
+import { formatTaxonomyForPrompt } from './taxonomy.catalog.js';
 
 export function buildAiPromptTemplate(referenceDate = getTodayISO()) {
   const tomorrow = addDaysISO(referenceDate, 1);
@@ -12,11 +14,14 @@ Devuélveme EXCLUSIVAMENTE un objeto JSON válido (sin markdown extra) con este 
   "tasks": [
     {
       "title": "Nombre claro de la tarea",
-      "shortLabel": "Etiqueta corta",
+      "shortLabel": "Etiqueta corta (opcional)",
       "date": "${tomorrow}",
       "startTime": "09:00",
       "durationMin": 45,
-      "category": "Trabajo",
+      "category": "Planeación",
+      "subcategory": "YouTube Chronopixel",
+      "type": "SEO",
+      "customLabel": null,
       "energy": "alta",
       "pomsPlanned": 2,
       "status": "pending",
@@ -27,14 +32,24 @@ Devuélveme EXCLUSIVAMENTE un objeto JSON válido (sin markdown extra) con este 
   "floating": [
     {
       "title": "Tarea sin fecha fija (flotante)",
-      "category": "Personal",
+      "category": "Lectura",
+      "subcategory": "Libros",
+      "type": null,
+      "customLabel": null,
       "energy": "media",
       "durationMin": 30
     }
   ]
 }
 
+Catálogo base de taxonomía (Categoría -> Subcategoría -> Tipo):
+${formatTaxonomyForPrompt()}
+
 Reglas:
+- "category" es obligatoria. Puedes usar campos separados o la ruta compacta "Categoría > Subcategoría > Tipo" dentro de "category".
+- "subcategory" y "type" son opcionales: usa null si no se especifican.
+- En cualquier nivel puedes usar "Personalizado"; escribe el nombre elegido en "customLabel" (si no aplica, null).
+- Para Lectura, guarda el título de la obra o pieza en "title".
 - "date" usa formato YYYY-MM-DD (o null para flotantes).
 - "startTime" usa formato 24h HH:MM.
 - "energy" solo puede ser: "alta", "media" o "baja".

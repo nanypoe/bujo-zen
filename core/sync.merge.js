@@ -1,12 +1,19 @@
 /**
- * Fusión inteligente por ID o huella semántica para evitar duplicados al importar JSON.
+ * Fusión inteligente por ID o huella semántica (incluye jerarquía de taxonomía)
+ * para evitar duplicados al importar JSON, con normalización de respaldos heredados.
  */
+import { normalizeTask } from './schema.validator.js';
+import { resolveTaxonomy, normalizeKey } from '../features/taxonomy.catalog.js';
 
 export function taskFingerprint(t) {
-  const title = (t.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
-  const date = t.date || 'floating';
-  const startTime = t.startTime || 'none';
-  return `${date}|${startTime}|${title}`;
+  const tax = resolveTaxonomy(t || {});
+  const title = normalizeKey(t?.title || '');
+  const date = t?.date || 'floating';
+  const startTime = t?.startTime || 'none';
+  const category = normalizeKey(tax.categoryLabel || tax.category || '');
+  const subcategory = normalizeKey(tax.subcategoryLabel || tax.subcategory || '');
+  const type = normalizeKey(tax.typeLabel || tax.type || '');
+  return `${date}|${startTime}|${title}|${category}|${subcategory}|${type}`;
 }
 
 export function ramFingerprint(r) {
@@ -14,7 +21,7 @@ export function ramFingerprint(r) {
 }
 
 export function mergePayloads(currentState, incomingPayload) {
-  const existingTasks = [...(currentState.tasks || [])];
+  const existingTasks = (currentState.tasks || []).map((t) => normalizeTask(t) || t);
   const byId = new Map(existingTasks.map((t, i) => [t.id, i]));
   const byFp = new Map(existingTasks.map((t, i) => [taskFingerprint(t), i]));
 
@@ -22,13 +29,15 @@ export function mergePayloads(currentState, incomingPayload) {
   let updatedTasks = 0;
   let skippedTasks = 0;
 
-  for (const incoming of incomingPayload.tasks || []) {
+  for (const rawIncoming of incomingPayload?.tasks || []) {
+    const incoming = normalizeTask(rawIncoming) || rawIncoming;
     const fp = taskFingerprint(incoming);
     if (byId.has(incoming.id)) {
       const idx = byId.get(incoming.id);
       const prev = existingTasks[idx];
       if ((incoming.updatedAt || '') > (prev.updatedAt || '')) {
         existingTasks[idx] = { ...prev, ...incoming };
+        byFp.set(taskFingerprint(existingTasks[idx]), idx);
         updatedTasks++;
       } else {
         skippedTasks++;
@@ -60,7 +69,7 @@ export function mergePayloads(currentState, incomingPayload) {
 
   const dailySettings = {
     ...(currentState.dailySettings || {}),
-    ...(incomingPayload.dailySettings || {})
+    ...(incomingPayload?.dailySettings || {})
   };
 
   return {

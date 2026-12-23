@@ -5,17 +5,39 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
 ## Características principales
 
 - **Inicio completamente vacío**: sin datos semilla ni ejemplos precargados.
-- **Vista Hoy (3 columnas en PC / tabs en móvil)**:
-  - **Tareas Flotantes (Backlog)** con buscador, filtro por categoría, contador WIP suave y **Cola de RAM**.
-  - **Plan del Día** con **Pomodoro inteligente** integrado (`5/10/15/25/45m` + custom, pausa, `+5m`/`-5m`, `Fin ~ HH:MM` dinámico y círculos de Pomodoros reales).
+- **Taxonomía jerárquica Categoría -> Subcategoría -> Tipo** (`features/taxonomy.catalog.js`):
+  - Catálogo base extensible para Autoestudio, Proyectos (Creación), Planeación, Escritura creativa, Escritura académica, Lectura, Salud, Servicios / Trabajos puntuales, Trabajo, Ocio y Personalizado.
+  - Opción `Personalizado` en todos los niveles (con `customLabel` inline) y subcategoría/tipo libres en el momento.
+  - Compatibilidad con respaldos/JSON heredados (`category` plano) y rutas compactas tipo `"Planeación > YouTube Chronopixel > SEO"`.
+  - `shortLabel` automático legible (ej. `Chronopixel · SEO`) o provisto manualmente.
+- **Vista Hoy (3 columnas en PC / tabs inferiores en móvil)**:
+  - **Tareas Flotantes (Backlog)** con buscador por cualquier nivel de la jerarquía, filtro por categoría, contador WIP suave y **Cola de RAM**.
+  - **Plan del Día** con **Pomodoro inteligente** integrado (`5/10/15/25/45m` + custom, pausa, `+5m`/`-5m`, `Fin ~ HH:MM` dinámico y círculos de Pomodoros reales), edición de tareas y selectores en cascada.
   - **Análisis y Ritmo** con mini *heatmap* estilo GitHub, barras por categoría/energía y toggle de *Modo Ventana Flexible*.
 - **Calendario interactivo (Semana y Mes)**: clic en cualquier día para programar bloques, mover flotantes, registrar retroactivas o alternar *Ventana Flexible*.
-- **Importación IA / JSON**: vista previa y fusión inteligente por ID/huella semántica para evitar duplicados.
+- **Analítica con drill-down**: KPIs, heatmap de 91 días y desglose por Categoría, Subcategoría y Tipo, además de energía (`alta`, `media`, `baja`).
+- **Importación IA / JSON**: vista previa y fusión inteligente por ID/huella semántica (incluyendo la jerarquía) para evitar duplicados. Prompt IA actualizado con `category`, `subcategory`, `type` y `customLabel`.
+- **Estética Minimalista-Zen**: paleta cálida, tarjetas con más respiración, micro-animaciones suaves (`150ms–220ms` cubic-bezier), foco accesible, `prefers-reduced-motion` y barra inferior/tabs en móvil sin desbordes.
 - **Impresión estricta en 1 sola hoja Carta (`@media print`)**:
   - **Día (Vertical)** sin tareas flotantes.
   - **Tareas Flotantes (Vertical u Horizontal)** en hoja separada.
   - **Semana (Horizontal)** con checklist inferior.
   - **Mes (Horizontal)** compacto.
+
+## Mapa de módulos
+
+| Módulo | Responsabilidad |
+| --- | --- |
+| `app.orchestrator.js` | Bus de eventos, vistas, modales, captura/edición/importación y arranque local-first. |
+| `core/` | Reloj, IndexedDB con normalización de respaldos heredados, validación/normalización JSON y fusión sin duplicados. |
+| `features/taxonomy.catalog.js` | Árbol jerárquico, `Personalizado`, rutas compactas, filtros y `shortLabel`. |
+| `features/tasks.service.js` | CRUD de tareas/lotes/flotantes y filtros por nivel taxonómico. |
+| `features/analytics.heatmap.js` | Heatmap GitHub, KPIs y desgloses Categoría/Subcategoría/Tipo/Energía. |
+| `features/timeblock.planner.js`, `pomodoro.engine.js`, `ram-queue.service.js` | Planificación diaria/semanal/mensual, Pomodoro y Cola de RAM. |
+| `features/prompt-generator.service.js` | Plantilla JSON para IA con taxonomía jerárquica. |
+| `features/print.export.js` + `ui/views.print-sheets.js` + `ui/print-letter.css` | Plantillas y orientación Carta en 1 hoja. |
+| `ui/` | Vistas (Hoy, Calendario, Analítica, Impresión), selectores en cascada y estilos Minimalista-Zen. |
+| `sw.js`, `manifest.webmanifest` | Caché offline de todos los módulos y metadatos PWA. |
 
 ## Cómo probar en local
 
@@ -38,8 +60,10 @@ Luego abre `http://localhost:8080` en tu navegador.
 ## Verificación rápida
 
 1. Confirma que la app abre completamente vacía (0 flotantes, 0 tareas del día).
-2. Usa **Capturar** para agregar una línea rápida como `09:30 45m Revisar apuntes #Estudio`.
-3. Prueba el **Pomodoro**, los filtros de **Flotantes** y la **Cola de RAM**.
-4. Ve a **Calendario**, haz clic en un día futuro y programa un bloque.
-5. Ve a **Imprimir** y verifica que cada plantilla se ajuste a **1 sola hoja tamaño Carta**.
-6. Exporta e importa tu respaldo JSON para comprobar la fusión sin duplicados.
+2. Usa **Capturar** para agregar una línea rápida como `09:30 45m Revisar apuntes #Estudio` y prueba los selectores Categoría -> Subcategoría -> Tipo (incluido `Personalizado`).
+3. Edita una tarea y verifica que la jerarquía se conserve o se actualice.
+4. Prueba el **Pomodoro**, los filtros/búsqueda de **Flotantes** y la **Cola de RAM**.
+5. Ve a **Calendario**, haz clic en un día futuro y programa un bloque.
+6. Ve a **Analítica** y navega el drill-down Categoría -> Subcategoría -> Tipo.
+7. Importa un respaldo heredado (`category` plano) y uno jerárquico; comprueba la fusión sin duplicados.
+8. Ve a **Imprimir** y verifica que cada plantilla se ajuste a **1 sola hoja tamaño Carta** (Día vertical, Flotantes separada, Semana y Mes horizontales).
