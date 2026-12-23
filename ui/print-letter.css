@@ -1,0 +1,187 @@
+/* Reglas @media print estrictas para 1 sola hoja tamaño Carta */
+@media print {
+  html, body {
+    background: #FFFFFF !important;
+    color: #111111 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    font-size: 10px !important;
+    line-height: 1.25 !important;
+  }
+
+  .no-print,
+  .topbar,
+  .main-content,
+  .modal-overlay,
+  .toast-container,
+  .status-banner {
+    display: none !important;
+  }
+
+  .print-root {
+    display: block !important;
+    width: 100% !important;
+    max-height: 100% !important;
+    overflow: hidden !important;
+  }
+
+  .sheet {
+    page-break-inside: avoid;
+    break-inside: avoid;
+    width: 100%;
+  }
+
+  .sheet-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 1.5px solid #1F2421;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+  }
+
+  .sheet-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .sheet-sub {
+    font-size: 9.5px;
+    color: #444;
+  }
+
+  /* Hoja Diaria (Carta Vertical, sin flotantes) */
+  .daily-row {
+    display: grid;
+    grid-template-columns: 24px 1fr 170px 66px;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 0.75px solid #CFCFC7;
+    padding: 5px 2px;
+    min-height: 26px;
+  }
+
+  .print-check {
+    width: 16px;
+    height: 16px;
+    border: 1.4px solid #1F2421;
+    border-radius: 3px;
+    display: inline-block;
+  }
+
+  .print-poms {
+    display: inline-flex;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+
+  .print-pom-circle {
+    width: 12px;
+    height: 12px;
+    border: 1.2px solid #1F2421;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .print-notes-box {
+    margin-top: 10px;
+    border: 1px solid #888;
+    border-radius: 6px;
+    padding: 6px 8px;
+    min-height: 92px;
+  }
+
+  /* Hoja Flotantes */
+  .floating-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .floating-table th,
+  .floating-table td {
+    border: 0.75px solid #CFCFC7;
+    padding: 5px 6px;
+    text-align: left;
+  }
+
+  .floating-table th {
+    background: #EFECE3;
+    font-weight: 650;
+  }
+
+  /* Hoja Semanal (Carta Horizontal) */
+  .week-matrix {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+
+  .week-col {
+    border: 0.85px solid #999;
+    border-radius: 4px;
+    padding: 4px;
+    min-height: 360px;
+  }
+
+  .week-col-head {
+    font-weight: 700;
+    border-bottom: 0.75px solid #BBB;
+    padding-bottom: 3px;
+    margin-bottom: 4px;
+    font-size: 9.5px;
+  }
+
+  .week-item {
+    border-bottom: 0.5px dotted #CCC;
+    padding: 3px 0;
+    font-size: 8.5px;
+  }
+
+  .week-checklist {
+    border: 0.85px solid #999;
+    border-radius: 4px;
+    padding: 5px 8px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    font-size: 8.5px;
+  }
+
+  /* Hoja Mensual (Carta Horizontal) */
+  .month-matrix {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+  }
+
+  .month-head {
+    text-align: center;
+    font-weight: 700;
+    background: #EFECE3;
+    border: 0.75px solid #999;
+    padding: 3px 0;
+    font-size: 9px;
+  }
+
+  .month-cell {
+    border: 0.75px solid #AAA;
+    min-height: 76px;
+    padding: 3px 4px;
+    font-size: 8px;
+    overflow: hidden;
+  }
+
+  .month-cell.muted {
+    background: #F7F7F5;
+    color: #777;
+  }
+
+  .month-num {
+    font-weight: 700;
+    margin-bottom: 2px;
+  }
+}

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#3F6254" />
+  <meta name="description" content="Bujo Zen — Bullet Journal moderno, local-first, offline por defecto y portable." />
+  <title>Bujo Zen</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233F6254'/%3E%3Ccircle cx='32' cy='32' r='16' fill='none' stroke='%23F6F5F0' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23F6F5F0'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./ui/theme-zen.css" />
+  <link rel="stylesheet" href="./ui/print-letter.css" media="print" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Barra superior -->
+    <header class="topbar no-print" role="banner">
+      <div class="topbar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">Bujo Zen</h1>
+          <div id="live-clock" class="live-clock tabular" aria-live="off">--:--:--</div>
+        </div>
+      </div>
+
+      <nav class="topbar-nav" aria-label="Vistas principales">
+        <button class="nav-btn active" data-view="today" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/></svg>
+          <span>Hoy</span>
+        </button>
+        <button class="nav-btn" data-view="calendar" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="9" x2="9" y2="21"/><line x1="15" y1="9" x2="15" y2="21"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
+          <span>Calendario</span>
+        </button>
+        <button class="nav-btn" data-view="analytics" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="5" y1="20" x2="5" y2="13"/><line x1="12" y1="20" x2="12" y2="6"/><line x1="19" y1="20" x2="19" y2="10"/></svg>
+          <span>Analítica</span>
+        </button>
+        <button class="nav-btn" data-view="print" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <span>Imprimir</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="btn-quick-capture" class="btn btn-primary btn-sm" type="button" title="Captura rápida o por lotes">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span class="hide-sm">Capturar</span>
+        </button>
+        <button id="btn-import-json" class="btn btn-ghost btn-sm" type="button" title="Importar JSON / IA">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="hide-sm">Importar</span>
+        </button>
+        <button id="btn-export-json" class="btn btn-ghost btn-sm" type="button" title="Exportar respaldo JSON">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="hide-sm">Exportar</span>
+        </button>
+        <button id="btn-quick-print" class="btn btn-ghost btn-sm" type="button" title="Imprimir vista actual">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Estado offline / notificaciones -->
+    <div id="status-banner" class="status-banner no-print hidden" role="status" aria-live="polite"></div>
+
+    <!-- Contenedor principal -->
+    <main id="main-content" class="main-content no-print"></main>
+
+    <!-- Área exclusiva para impresión en Carta (1 sola hoja) -->
+    <section id="print-root" class="print-root" aria-hidden="true"></section>
+
+    <!-- Modal / Cajón reutilizable -->
+    <div id="modal-overlay" class="modal-overlay no-print hidden" role="dialog" aria-modal="true">
+      <div id="modal-card" class="modal-card">
+        <div class="modal-header">
+          <h2 id="modal-title" class="modal-title"></h2>
+          <button id="modal-close" class="icon-btn" type="button" aria-label="Cerrar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Contenedor de toasts -->
+    <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./app.orchestrator.js"></script>
+</body>
+</html>
