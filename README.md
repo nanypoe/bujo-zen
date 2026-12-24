@@ -11,8 +11,10 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
   - Compatibilidad con respaldos/JSON heredados (`category` plano) y rutas compactas tipo `"Planeación > YouTube Chronopixel > SEO"`.
   - `shortLabel` automático legible (ej. `Chronopixel · SEO`) o provisto manualmente.
 - **Vista Hoy (3 columnas en PC / tabs inferiores en móvil)**:
-  - **Tareas Flotantes (Backlog)** con buscador por cualquier nivel de la jerarquía, filtro por categoría, contador WIP suave y **Cola de RAM**.
-  - **Plan del Día** con **Pomodoro inteligente** integrado (`5/10/15/25/45m` + custom, pausa, `+5m`/`-5m`, `Fin ~ HH:MM` dinámico y círculos de Pomodoros reales), edición de tareas y selectores en cascada.
+  - **Tareas Flotantes (Backlog)** con buscador y filtros por categoría en cápsulas, paginación (5 por página), contador WIP suave y lista de completadas plegable.
+  - **Plan del Día** con **Pomodoro inteligente** integrado (`5/10/15/25/45m` + custom, pausa, `+5m`/`-5m`, `Fin ~ HH:MM` dinámico y círculos de Pomodoros reales), acción de editar tocando la tarea (modal con cápsulas para fecha/duración/energía/taxonomía), botones de acción grandes y codificados por color, y tareas completadas que se ocultan tras ~2.5s en un cajón "Ver completadas".
+  - **Cola de RAM flotante**: botón flotante en móvil y escritorio para anotar ideas, pendientes, reflexiones o apuntes; después se convierten en tarea de Hoy, flotante o se descartan.
+  - **Arrastre inteligente de pendientes**: al iniciar, las tareas pendientes de días anteriores pasan a Flotantes y se ofrece programarlas hoy; si no caben, se reubican en huecos libres de los próximos días respetando bloques existentes y la Ventana Flexible.
   - **Análisis y Ritmo** con mini *heatmap* estilo GitHub, barras por categoría/energía y toggle de *Modo Ventana Flexible*.
 - **Calendario interactivo (Semana y Mes)**: clic en cualquier día para programar bloques, mover flotantes, registrar retroactivas o alternar *Ventana Flexible*.
 - **Analítica con drill-down**: KPIs, heatmap de 91 días y desglose por Categoría, Subcategoría y Tipo, además de energía (`alta`, `media`, `baja`).
@@ -33,7 +35,7 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
 | `features/taxonomy.catalog.js` | Árbol jerárquico, `Personalizado`, rutas compactas, filtros y `shortLabel`. |
 | `features/tasks.service.js` | CRUD de tareas/lotes/flotantes y filtros por nivel taxonómico. |
 | `features/analytics.heatmap.js` | Heatmap GitHub, KPIs y desgloses Categoría/Subcategoría/Tipo/Energía. |
-| `features/timeblock.planner.js`, `pomodoro.engine.js`, `ram-queue.service.js` | Planificación diaria/semanal/mensual, Pomodoro y Cola de RAM. |
+| `features/timeblock.planner.js`, `pomodoro.engine.js`, `ram-queue.service.js`, `carryover.planner.js` | Planificación diaria/semanal/mensual, Pomodoro, Cola de RAM y reubicación inteligente de pendientes. |
 | `features/prompt-generator.service.js` | Plantilla JSON para IA con taxonomía jerárquica. |
 | `features/print.export.js` + `ui/views.print-sheets.js` + `ui/print-letter.css` | Plantillas y orientación Carta en 1 hoja. |
 | `ui/` | Vistas (Hoy, Calendario, Analítica, Impresión), selectores en cascada y estilos Minimalista-Zen. |
@@ -67,3 +69,11 @@ Luego abre `http://localhost:8080` en tu navegador.
 6. Ve a **Analítica** y navega el drill-down Categoría -> Subcategoría -> Tipo.
 7. Importa un respaldo heredado (`category` plano) y uno jerárquico; comprueba la fusión sin duplicados.
 8. Ve a **Imprimir** y verifica que cada plantilla se ajuste a **1 sola hoja tamaño Carta** (Día vertical, Flotantes separada, Semana y Mes horizontales).
+
+## Pruebas
+
+Las utilidades puras (como el planificador de pendientes) se prueban con el runner nativo de Node:
+
+```bash
+node --test tests/
+```

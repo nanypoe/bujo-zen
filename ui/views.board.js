@@ -1,15 +1,18 @@
 /**
  * Vista Hoy: 3 columnas en PC / tabs en móvil.
- * 1) Tareas Flotantes + Cola de RAM
+ * 1) Tareas Flotantes paginadas por categoría
  * 2) Plan del Día por bloques + Pomodoro Inteligente
  * 3) Análisis y Ritmo (mini heatmap, barras por categoría/energía, Ventana Flexible)
  */
 import { formatDateLongEs, addMinutesToHM } from '../core/clock.service.js';
-import { getCategories, getFloatingTasks, getTasksForDate } from '../features/tasks.service.js';
+import { getFloatingTasks, getTasksForDate } from '../features/tasks.service.js';
 import { getDaySettings, getWipStatus } from '../features/timeblock.planner.js';
 import { getPomodoroSnapshot, POMODORO_PRESETS } from '../features/pomodoro.engine.js';
 import { buildHeatmapData, buildCategoryBreakdown, buildEnergyBreakdown } from '../features/analytics.heatmap.js';
 import { resolveTaxonomy } from '../features/taxonomy.catalog.js';
+
+export const DONE_HIDE_DELAY_MS = 2600;
+export const FLOATING_PAGE_SIZE = 5;
 
 function esc(str) {
   return String(str ?? '')
@@ -28,32 +31,169 @@ function renderTaxonomyBadges(task) {
   ].filter(Boolean).join('');
 }
 
-function renderEditButton(task) {
-  return `<button class="icon-btn" type="button" data-action="edit-task" data-id="${esc(task.id)}" title="Editar tarea">
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-  </button>`;
-}
-
 function renderPomDots(task) {
   const count = Math.max(task.pomsPlanned || 1, task.pomsDone || 0, 3);
   let dots = '';
   for (let i = 1; i <= count; i++) {
     const filled = i <= (task.pomsDone || 0);
-    dots += `<button type="button" class="pom-dot ${filled ? 'filled' : ''}" data-action="set-pom-done" data-id="${esc(task.id)}" data-value="${filled && i === task.pomsDone ? i - 1 : i}" title="Pomodoros reales"></button>`;
+    dots += `<button type="button" class="pom-dot ${filled ? 'filled' : ''}" data-action="set-pom-done" data-id="${esc(task.id)}" data-value="${filled && i === task.pomsDone ? i - 1 : i}" title="Pomodoros reales" aria-label="Pomodoro ${i} de ${count}"></button>`;
   }
   return `<span class="pom-dots">${dots}</span>`;
+}
+
+function renderTaskCard(task, variant) {
+  const isDone = task.status === 'done';
+  const checkLabel = isDone ? 'Marcar como pendiente' : 'Marcar como completada';
+  const checkIcon = isDone
+    ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+    : '';
+
+  let meta = '';
+  let actions = '';
+  if (variant === 'floating') {
+    meta = `
+      ${renderTaxonomyBadges(task)}
+      <span>${task.durationMin}m</span>
+      <span>Energía: ${esc(task.energy)}</span>
+    `;
+    actions = `
+      <button class="icon-btn icon-btn-accent" type="button" data-action="move-to-today" data-id="${esc(task.id)}" title="Mover a Hoy" aria-label="Mover ${esc(task.title)} a Hoy">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </button>
+      <button class="icon-btn icon-btn-terra" type="button" data-action="delete-task" data-id="${esc(task.id)}" title="Eliminar" aria-label="Eliminar ${esc(task.title)}">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
+      </button>
+    `;
+  } else {
+    const end = task.startTime ? addMinutesToHM(task.startTime, task.durationMin) : '';
+    meta = `
+      ${task.startTime ? `<span class="badge badge-accent tabular">${esc(task.startTime)}–${esc(end)}</span>` : '<span class="badge">Sin hora</span>'}
+      <span>${task.durationMin}m</span>
+      ${renderTaxonomyBadges(task)}
+      ${task.retroactive ? '<span class="badge badge-amber">Retroactiva</span>' : ''}
+    `;
+    actions = `
+      ${renderPomDots(task)}
+      <button class="icon-btn icon-btn-accent" type="button" data-action="bind-pom" data-id="${esc(task.id)}" title="Enfocar en Pomodoro" aria-label="Enfocar ${esc(task.title)} en Pomodoro">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14.5 14.5"/><line x1="9" y1="2" x2="15" y2="2"/></svg>
+      </button>
+      <button class="icon-btn icon-btn-amber" type="button" data-action="move-to-floating" data-id="${esc(task.id)}" title="Devolver a flotantes" aria-label="Devolver ${esc(task.title)} a flotantes">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      </button>
+      <button class="icon-btn icon-btn-terra" type="button" data-action="delete-task" data-id="${esc(task.id)}" title="Eliminar" aria-label="Eliminar ${esc(task.title)}">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
+      </button>
+    `;
+  }
+
+  return `
+    <div class="task-item ${isDone ? 'done' : ''}">
+      <button class="task-check ${isDone ? 'checked' : ''}" type="button" data-action="toggle-task" data-id="${esc(task.id)}" aria-label="${checkLabel}">
+        ${checkIcon}
+      </button>
+      <button class="task-content" type="button" data-action="edit-task" data-id="${esc(task.id)}" aria-label="Editar tarea ${esc(task.title)}">
+        <span class="task-title">${esc(task.title)}</span>
+        <span class="task-meta">${meta}</span>
+      </button>
+      <div class="task-actions">${actions}</div>
+    </div>
+  `;
+}
+
+function partitionDone(tasks, ui, now) {
+  const active = [];
+  const doneHidden = [];
+  for (const t of tasks) {
+    if (t.status === 'done') {
+      const completedAt = ui.completedAt?.[t.id];
+      if (completedAt && now - completedAt < DONE_HIDE_DELAY_MS) active.push(t);
+      else doneHidden.push(t);
+    } else {
+      active.push(t);
+    }
+  }
+  return { active, doneHidden };
+}
+
+function renderDoneDrawer(doneTasks, scope, open, variant) {
+  if (!doneTasks.length) return '';
+  return `
+    <div class="done-drawer">
+      <button class="done-toggle" type="button" data-action="toggle-done-drawer" data-scope="${scope}" aria-expanded="${open}">
+        <span>${open ? 'Ocultar' : 'Ver'} completadas</span>
+        <span class="badge tabular">${doneTasks.length}</span>
+      </button>
+      ${open ? `<div class="task-list done-list">${doneTasks.map((t) => renderTaskCard(t, variant)).join('')}</div>` : ''}
+    </div>
+  `;
+}
+
+function renderPager(page, totalPages, totalItems) {
+  if (totalPages <= 1) return '';
+  const from = page * FLOATING_PAGE_SIZE + 1;
+  const to = Math.min(totalItems, (page + 1) * FLOATING_PAGE_SIZE);
+  return `
+    <div class="pager">
+      <button class="btn btn-sm" type="button" data-action="floating-page" data-page="${page - 1}" ${page <= 0 ? 'disabled' : ''} aria-label="Página anterior">‹ Anterior</button>
+      <span class="pager-info tabular">${from}–${to} de ${totalItems} · ${page + 1}/${totalPages}</span>
+      <button class="btn btn-sm" type="button" data-action="floating-page" data-page="${page + 1}" ${page >= totalPages - 1 ? 'disabled' : ''} aria-label="Página siguiente">Siguiente ›</button>
+    </div>
+  `;
 }
 
 export function renderBoardView(state, ui) {
   const activeDate = ui.activeDate;
   const mobileTab = ui.mobileBoardTab || 'plan';
-  const categories = getCategories(state);
+  const now = Date.now();
   const wip = getWipStatus(state);
-  const floating = getFloatingTasks(state, {
+
+  const allFloatingBase = getFloatingTasks(state, { category: 'all' });
+  const categoryCounts = new Map();
+  for (const t of allFloatingBase) {
+    if (t.status === 'done') continue;
+    const label = resolveTaxonomy(t).categoryLabel;
+    categoryCounts.set(label, (categoryCounts.get(label) || 0) + 1);
+  }
+  const floatingBase = allFloatingBase.filter((t) => t.status !== 'done');
+  let activeCategory = ui.floatingCategory || 'all';
+  if (activeCategory !== 'all' && !categoryCounts.has(activeCategory)) activeCategory = 'all';
+  ui.floatingCategory = activeCategory;
+
+  const allFloating = getFloatingTasks(state, {
     search: ui.floatingSearch || '',
-    category: ui.floatingCategory || 'all'
+    category: activeCategory
   });
+  const { active: activeFloatingRaw, doneHidden: doneFloating } = partitionDone(allFloating, ui, now);
+  const sortedFloating = [...activeFloatingRaw].sort((a, b) => {
+    const catA = resolveTaxonomy(a).categoryLabel;
+    const catB = resolveTaxonomy(b).categoryLabel;
+    return catA.localeCompare(catB, 'es') || (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
+
+  const totalItems = sortedFloating.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / FLOATING_PAGE_SIZE));
+  const page = Math.min(Math.max(0, Number(ui.floatingPage) || 0), totalPages - 1);
+  const pageTasks = sortedFloating.slice(page * FLOATING_PAGE_SIZE, (page + 1) * FLOATING_PAGE_SIZE);
+
+  let floatingHtml = '';
+  if (pageTasks.length) {
+    let lastCategory = null;
+    floatingHtml = pageTasks.map((t) => {
+      const label = resolveTaxonomy(t).categoryLabel;
+      const groupHead = activeCategory === 'all' && label !== lastCategory
+        ? `<div class="task-group-label">${esc(label)}</div>`
+        : '';
+      lastCategory = label;
+      return `${groupHead}${renderTaskCard(t, 'floating')}`;
+    }).join('');
+  } else if (floatingBase.length === 0) {
+    floatingHtml = `<div class="empty-state">Sin tareas flotantes. Usa "Capturar" para agregar tareas o lotes.</div>`;
+  } else {
+    floatingHtml = `<div class="empty-state">Sin resultados para este filtro.</div>`;
+  }
+
   const dayTasks = getTasksForDate(state, activeDate);
+  const { active: activeDay, doneHidden: doneDay } = partitionDone(dayTasks, ui, now);
   const daySettings = getDaySettings(state, activeDate);
   const pom = getPomodoroSnapshot(state.pomodoro);
   const activePomTask = state.tasks.find((t) => t.id === pom.taskId);
@@ -63,114 +203,40 @@ export function renderBoardView(state, ui) {
   const energyStats = buildEnergyBreakdown(state);
   const maxCat = Math.max(1, ...catStats.map((c) => c.total));
 
-  const floatingHtml = floating.length
-    ? floating.map((t) => `
-      <div class="task-item ${t.status === 'done' ? 'done' : ''}">
-        <button class="task-check ${t.status === 'done' ? 'checked' : ''}" type="button" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="Marcar completada">
-          ${t.status === 'done' ? '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
-        </button>
-        <div>
-          <div class="task-title">${esc(t.title)}</div>
-          <div class="task-meta">
-            ${renderTaxonomyBadges(t)}
-            <span>${t.durationMin}m</span>
-            <span>Energía: ${esc(t.energy)}</span>
-          </div>
-        </div>
-        <div class="task-actions">
-          ${renderEditButton(t)}
-          <button class="icon-btn" type="button" data-action="move-to-today" data-id="${esc(t.id)}" title="Mover a Hoy">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-          </button>
-          <button class="icon-btn" type="button" data-action="delete-task" data-id="${esc(t.id)}" title="Eliminar">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
-          </button>
-        </div>
-      </div>`).join('')
-    : `<div class="empty-state">Sin tareas flotantes. Usa "Capturar" para agregar tareas o lotes.</div>`;
+  const dayTasksHtml = activeDay.length
+    ? activeDay.map((t) => renderTaskCard(t, 'day')).join('')
+    : `<div class="empty-state">${doneDay.length ? 'Sin tareas pendientes para hoy.' : 'No hay bloques programados para hoy. Agrega uno arriba o mueve una tarea flotante.'}</div>`;
 
-  const ramHtml = (state.ramQueue || []).length
-    ? state.ramQueue.map((r) => `
-      <div class="ram-item">
-        <span>${esc(r.text)}</span>
-        <div class="task-actions">
-          <button class="btn btn-sm btn-ghost" type="button" data-action="ram-promote" data-id="${esc(r.id)}" title="Pasar a flotante">Flotar</button>
-          <button class="icon-btn" type="button" data-action="ram-discard" data-id="${esc(r.id)}" title="Descartar">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-      </div>`).join('')
-    : `<div style="font-size:12px;color:var(--ink-muted);margin-top:6px;">Cola vacía. Anota interrupciones aquí sin perder el foco.</div>`;
-
-  const dayTasksHtml = dayTasks.length
-    ? dayTasks.map((t) => {
-        const end = t.startTime ? addMinutesToHM(t.startTime, t.durationMin) : '';
-        return `
-        <div class="task-item ${t.status === 'done' ? 'done' : ''}">
-          <button class="task-check ${t.status === 'done' ? 'checked' : ''}" type="button" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="Marcar completada">
-            ${t.status === 'done' ? '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
-          </button>
-          <div>
-            <div class="task-title">${esc(t.title)}</div>
-            <div class="task-meta">
-              ${t.startTime ? `<span class="badge badge-accent tabular">${esc(t.startTime)}–${esc(end)}</span>` : '<span class="badge">Sin hora</span>'}
-              <span>${t.durationMin}m</span>
-              ${renderTaxonomyBadges(t)}
-              ${t.retroactive ? '<span class="badge badge-amber">Retroactiva</span>' : ''}
-              ${renderPomDots(t)}
-            </div>
-          </div>
-          <div class="task-actions">
-            ${renderEditButton(t)}
-            <button class="icon-btn" type="button" data-action="bind-pom" data-id="${esc(t.id)}" title="Enfocar en Pomodoro">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14.5 14.5"/><line x1="9" y1="2" x2="15" y2="2"/></svg>
-            </button>
-            <button class="icon-btn" type="button" data-action="move-to-floating" data-id="${esc(t.id)}" title="Devolver a flotantes">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-            </button>
-            <button class="icon-btn" type="button" data-action="delete-task" data-id="${esc(t.id)}" title="Eliminar">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
-            </button>
-          </div>
-        </div>`;
-      }).join('')
-    : `<div class="empty-state">No hay bloques programados para hoy. Agrega uno arriba o mueve una tarea flotante.</div>`;
+  const categoryChips = [
+    `<button class="chip ${activeCategory === 'all' ? 'active' : ''}" type="button" data-action="floating-category" data-category="all" aria-pressed="${activeCategory === 'all'}">Todas <span class="chip-count">${floatingBase.length}</span></button>`,
+    ...Array.from(categoryCounts.entries()).map(([label, count]) => `
+      <button class="chip ${activeCategory === label ? 'active' : ''}" type="button" data-action="floating-category" data-category="${esc(label)}" aria-pressed="${activeCategory === label}">${esc(label)} <span class="chip-count">${count}</span></button>`)
+  ].join('');
 
   return `
     <div class="mobile-board-tabs" role="tablist">
-      <button class="btn btn-sm ${mobileTab === 'backlog' ? 'btn-primary' : ''}" data-action="mobile-tab" data-tab="backlog" type="button">Flotantes & RAM</button>
+      <button class="btn btn-sm ${mobileTab === 'backlog' ? 'btn-primary' : ''}" data-action="mobile-tab" data-tab="backlog" type="button">Flotantes</button>
       <button class="btn btn-sm ${mobileTab === 'plan' ? 'btn-primary' : ''}" data-action="mobile-tab" data-tab="plan" type="button">Plan del Día</button>
       <button class="btn btn-sm ${mobileTab === 'rhythm' ? 'btn-primary' : ''}" data-action="mobile-tab" data-tab="rhythm" type="button">Ritmo</button>
     </div>
 
     <div class="board-grid">
-      <!-- Columna izquierda: Flotantes + Cola de RAM -->
+      <!-- Columna izquierda: Flotantes paginadas por categoría -->
       <div class="board-col ${mobileTab === 'backlog' ? 'mobile-active' : ''}">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Tareas Flotantes</h2>
             <span class="badge ${wip.over ? 'badge-terra' : 'badge-amber'} tabular">WIP ${wip.count}/${wip.limit}</span>
           </div>
-          <div class="flex-row" style="margin-bottom:8px;">
-            <input id="floating-search" class="input" type="search" placeholder="Buscar flotante..." value="${esc(ui.floatingSearch || '')}" />
-            <select id="floating-category" class="select" style="max-width:120px;">
-              <option value="all" ${(ui.floatingCategory || 'all') === 'all' ? 'selected' : ''}>Todas</option>
-              ${categories.map((c) => `<option value="${esc(c)}" ${ui.floatingCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-            </select>
+          <div class="floating-filters">
+            <input id="floating-search" class="input" type="search" placeholder="Buscar flotante..." aria-label="Buscar tareas flotantes" value="${esc(ui.floatingSearch || '')}" />
+            <div class="chip-row filter-chips" role="group" aria-label="Filtrar flotantes por categoría">
+              ${categoryChips}
+            </div>
           </div>
           <div class="task-list">${floatingHtml}</div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Cola de RAM</h2>
-            <span class="badge tabular">${(state.ramQueue || []).length}</span>
-          </div>
-          <form id="ram-form" class="flex-row">
-            <input id="ram-input" class="input" type="text" placeholder="Interrupción rápida..." autocomplete="off" />
-            <button class="btn btn-amber btn-sm" type="submit">Guardar</button>
-          </form>
-          <div class="ram-list">${ramHtml}</div>
+          ${renderPager(page, totalPages, totalItems)}
+          ${renderDoneDrawer(doneFloating, 'floating', Boolean(ui.showDoneFloating), 'floating')}
         </div>
       </div>
 
@@ -206,6 +272,7 @@ export function renderBoardView(state, ui) {
           </div>
 
           <div class="task-list">${dayTasksHtml}</div>
+          ${renderDoneDrawer(doneDay, 'day', Boolean(ui.showDoneDay), 'day')}
         </div>
       </div>
 

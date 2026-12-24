@@ -16,7 +16,7 @@
  * - Bus de eventos, delegación de acciones, inicialización local-first sin datos
  *   precargados, error boundary de render y registro de Service Worker.
  */
-import { startLiveClock, formatTimeHMS, getTodayISO } from './core/clock.service.js';
+import { startLiveClock, formatTimeHMS, getTodayISO, addDaysISO } from './core/clock.service.js';
 import { loadState, saveState } from './core/storage.indexeddb.js';
 import { validateAndNormalizePayload } from './core/schema.validator.js';
 import { mergePayloads } from './core/sync.merge.js';
@@ -42,17 +42,27 @@ import {
   resetPomodoro,
   bindPomodoroTask
 } from './features/pomodoro.engine.js';
-import { addRamItem, discardRamItem, promoteRamToFloating } from './features/ram-queue.service.js';
+import {
+  addRamItem,
+  discardRamItem,
+  promoteRamToFloating,
+  promoteRamToTask
+} from './features/ram-queue.service.js';
+import {
+  findOverdueTasks,
+  carryOverdueToFloating,
+  scheduleCarryoverToday
+} from './features/carryover.planner.js';
 import { buildAiPromptTemplate } from './features/prompt-generator.service.js';
 import { triggerPrint } from './features/print.export.js';
-import { renderBoardView } from './ui/views.board.js';
+import { renderBoardView, DONE_HIDE_DELAY_MS } from './ui/views.board.js';
 import { renderCalendarView, shiftCalendarAnchor } from './ui/views.calendar.js';
 import { renderAnalyticsView } from './ui/views.analytics.js';
 import { renderPrintHubView } from './ui/views.print-sheets.js';
 import {
-  renderTaxonomyFields,
-  syncTaxonomyFields,
-  readTaxonomyFields
+  renderTaxonomyChips,
+  syncTaxonomyChips,
+  readTaxonomyChips
 } from './ui/taxonomy.selectors.js';
 
 const ui = {
@@ -63,12 +73,18 @@ const ui = {
   mobileBoardTab: 'plan',
   floatingSearch: '',
   floatingCategory: 'all',
+  floatingPage: 0,
+  showDoneFloating: false,
+  showDoneDay: false,
+  completedAt: {},
   analyticsCategory: '',
   analyticsSubcategory: ''
 };
 
 let state = null;
 let lastPomNotify = false;
+let activeModal = null;
+let lastFocusedBeforeModal = null;
 
 function esc(str) {
   return String(str ?? '')
@@ -94,14 +110,26 @@ async function commit(nextState) {
   await saveState(state);
 }
 
-function openModal(title, bodyHtml) {
+function openModal(title, bodyHtml, type = '') {
+  const overlay = document.getElementById('modal-overlay');
+  if (!lastFocusedBeforeModal && overlay.classList.contains('hidden')) {
+    lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  activeModal = type || 'generic';
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
-  document.getElementById('modal-overlay').classList.remove('hidden');
+  overlay.classList.remove('hidden');
+  const first = document.querySelector('#modal-body input:not([type="hidden"]), #modal-body textarea, #modal-body select, #modal-body button');
+  first?.focus({ preventScroll: true });
 }
 
 function closeModal() {
   document.getElementById('modal-overlay').classList.add('hidden');
+  activeModal = null;
+  if (lastFocusedBeforeModal?.isConnected) {
+    lastFocusedBeforeModal.focus({ preventScroll: true });
+  }
+  lastFocusedBeforeModal = null;
 }
 
 function render() {
@@ -112,6 +140,17 @@ function render() {
     btn.classList.toggle('active', btn.dataset.view === ui.view);
   });
 
+  const ramCount = (state.ramQueue || []).length;
+  const ramFab = document.getElementById('ram-fab');
+  const ramBadge = document.getElementById('ram-fab-badge');
+  if (ramFab) {
+    ramFab.setAttribute('aria-label', `Abrir notas rápidas (Cola de RAM), ${ramCount} ${ramCount === 1 ? 'nota' : 'notas'}`);
+  }
+  if (ramBadge) {
+    ramBadge.textContent = String(ramCount);
+    ramBadge.classList.toggle('hidden', ramCount === 0);
+  }
+
   try {
     if (ui.view === 'today') main.innerHTML = renderBoardView(state, ui);
     else if (ui.view === 'calendar') main.innerHTML = renderCalendarView(state, ui);
@@ -121,6 +160,62 @@ function render() {
     console.error('Error de renderizado:', err);
     main.innerHTML = `<div class="card">Ocurrió un error al renderizar la vista. Tus datos locales están seguros.</div>`;
   }
+}
+
+function openRamModal() {
+  const items = state.ramQueue || [];
+  const listHtml = items.length
+    ? items.map((r) => `
+      <div class="ram-item">
+        <span>${esc(r.text)}</span>
+        <div class="task-actions">
+          <button class="btn btn-sm btn-primary" type="button" data-action="ram-promote-today" data-id="${esc(r.id)}">A Hoy</button>
+          <button class="btn btn-sm btn-amber" type="button" data-action="ram-promote" data-id="${esc(r.id)}">Flotante</button>
+          <button class="icon-btn icon-btn-terra" type="button" data-action="ram-discard" data-id="${esc(r.id)}" title="Descartar nota" aria-label="Descartar nota">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>`).join('')
+    : '<div class="empty-state">Sin notas todavía. Escribe una idea, pendiente, reflexión o apunte; después decides si se convierte en tarea.</div>';
+
+  openModal(`Cola de RAM (${items.length})`, `
+    <div class="stack">
+      <form id="ram-form" class="stack">
+        <div class="form-field">
+          <label for="ram-input">Nota rápida</label>
+          <textarea id="ram-input" class="textarea" rows="3" placeholder="Idea, pendiente, reflexión o apunte..."></textarea>
+        </div>
+        <div class="flex-row" style="justify-content:flex-end;">
+          <button class="btn btn-amber" type="submit">Guardar nota</button>
+        </div>
+      </form>
+      <div class="ram-list">${listHtml}</div>
+    </div>
+  `, 'ram');
+}
+
+function openCarryoverModal(overdue) {
+  const rows = overdue.map((t) => `
+    <div class="carryover-item">
+      <label class="flex-row" style="cursor:pointer;align-items:flex-start;">
+        <input type="checkbox" name="carryover-select" value="${esc(t.id)}" checked />
+        <span>
+          <strong>${esc(t.title)}</strong>
+          <span class="carryover-meta tabular">${esc(t.date)}${t.startTime ? ` · ${esc(t.startTime)}` : ''} · ${t.durationMin}m</span>
+        </span>
+      </label>
+    </div>`).join('');
+
+  openModal('Pendientes de días anteriores', `
+    <div class="stack">
+      <p class="carryover-hint">Estas tareas quedaron pendientes y pasaron a Flotantes. Elige cuáles quieres intentar hoy: se acomodan en huecos libres y lo que no quepa se reubica en los próximos días.</p>
+      <div class="carryover-list" role="group" aria-label="Pendientes de días anteriores">${rows}</div>
+      <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
+        <button class="btn" type="button" data-action="close-modal">Dejar flotantes</button>
+        <button class="btn btn-primary" type="button" data-action="carryover-apply">Programar hoy</button>
+      </div>
+    </div>
+  `, 'carryover');
 }
 
 function openQuickCaptureModal() {
@@ -144,7 +239,7 @@ function openQuickCaptureModal() {
             <option value="baja">Baja</option>
           </select>
         </div>
-        ${renderTaxonomyFields('capture', {}, { categories: cats })}
+        ${renderTaxonomyChips('capture', {}, { categories: cats })}
         <div class="form-field" style="justify-content:flex-end;">
           <label class="flex-row"><input id="capture-floating" type="checkbox" /><span>Guardar como flotante</span></label>
         </div>
@@ -191,7 +286,7 @@ function openDayModal(dateISO) {
             <option value="baja">Baja</option>
           </select>
         </div>
-        ${renderTaxonomyFields('day', {}, { categories: cats })}
+        ${renderTaxonomyChips('day', {}, { categories: cats })}
         <div class="form-field full">
           <label class="flex-row"><input id="dt-retro" type="checkbox" /><span>Registrar como retroactiva</span></label>
         </div>
@@ -231,39 +326,68 @@ function openDayModal(dateISO) {
 function openEditTaskModal(taskId) {
   const task = (state.tasks || []).find((t) => t.id === taskId);
   if (!task) return;
-  const cats = getCategories(state);
-  const energies = [['media', 'Media'], ['alta', 'Alta'], ['baja', 'Baja']];
+  const today = getTodayISO();
+  const tomorrow = addDaysISO(today, 1);
+  const currentDate = task.date || '';
+  const quickDate = currentDate === today ? today : (currentDate === tomorrow ? tomorrow : (currentDate ? '' : 'floating'));
+  const energyOptions = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja']];
+  const durationOptions = [15, 25, 30, 45, 60];
+  const currentDuration = Number(task.durationMin) || 30;
+
   openModal('Editar tarea', `
-    <form id="edit-task-form" data-id="${esc(task.id)}" class="stack">
+    <form id="edit-task-form" data-id="${esc(task.id)}" class="stack edit-task-form">
       <div class="form-field">
         <label for="et-title">Título</label>
-        <input id="et-title" class="input" type="text" required value="${esc(task.title)}" />
+        <input id="et-title" class="input edit-title-input" type="text" required value="${esc(task.title)}" />
       </div>
-      <div class="form-grid">
-        <div class="form-field">
+
+      <div class="edit-row">
+        <div class="form-field" style="flex:1 1 160px;">
           <label for="et-date">Fecha (vacío = flotante)</label>
-          <input id="et-date" class="input" type="date" value="${esc(task.date || '')}" />
+          <input id="et-date" class="input" type="date" value="${esc(currentDate)}" />
         </div>
+        <fieldset class="chip-field">
+          <legend>Rápido</legend>
+          <div class="chip-row">
+            <button class="chip ${quickDate === today ? 'active' : ''}" type="button" data-action="et-quick-date" data-date="${today}" aria-pressed="${quickDate === today}">Hoy</button>
+            <button class="chip ${quickDate === tomorrow ? 'active' : ''}" type="button" data-action="et-quick-date" data-date="${tomorrow}" aria-pressed="${quickDate === tomorrow}">Mañana</button>
+            <button class="chip ${quickDate === 'floating' ? 'active' : ''}" type="button" data-action="et-quick-date" data-date="" aria-pressed="${quickDate === 'floating'}">Flotante</button>
+          </div>
+        </fieldset>
+      </div>
+
+      <div class="form-grid">
         <div class="form-field">
           <label for="et-time">Hora inicio</label>
           <input id="et-time" class="input" type="time" value="${esc(task.startTime || '')}" />
         </div>
         <div class="form-field">
           <label for="et-dur">Duración (min)</label>
-          <input id="et-dur" class="input" type="number" min="5" max="720" value="${Number(task.durationMin) || 30}" />
-        </div>
-        <div class="form-field">
-          <label for="et-energy">Energía</label>
-          <select id="et-energy" class="select">
-            ${energies.map(([value, label]) => `<option value="${value}" ${task.energy === value ? 'selected' : ''}>${label}</option>`).join('')}
-          </select>
-        </div>
-        ${renderTaxonomyFields('edit', task, { categories: cats })}
-        <div class="form-field full">
-          <label for="et-notes">Notas</label>
-          <textarea id="et-notes" class="textarea" rows="2">${esc(task.notes || '')}</textarea>
+          <input id="et-dur" class="input" type="number" min="5" max="720" value="${currentDuration}" />
         </div>
       </div>
+
+      <fieldset class="chip-field">
+        <legend>Duración rápida</legend>
+        <div class="chip-row">
+          ${durationOptions.map((m) => `<button class="chip ${currentDuration === m ? 'active' : ''}" type="button" data-action="et-duration" data-min="${m}" aria-pressed="${currentDuration === m}">${m}m</button>`).join('')}
+        </div>
+      </fieldset>
+
+      <fieldset class="chip-field">
+        <legend>Energía</legend>
+        <div class="chip-row">
+          ${energyOptions.map(([value, label]) => `<label class="chip"><input type="radio" name="et-energy" value="${value}" ${task.energy === value ? 'checked' : ''} /><span>${label}</span></label>`).join('')}
+        </div>
+      </fieldset>
+
+      ${renderTaxonomyChips('edit', task)}
+
+      <div class="form-field">
+        <label for="et-notes">Notas</label>
+        <textarea id="et-notes" class="textarea" rows="2">${esc(task.notes || '')}</textarea>
+      </div>
+
       <div class="flex-row" style="justify-content:flex-end;">
         <button class="btn" type="button" data-action="close-modal">Cancelar</button>
         <button class="btn btn-primary" type="submit">Guardar cambios</button>
@@ -315,11 +439,54 @@ function exportJsonBackup() {
   showToast('Respaldo JSON exportado.');
 }
 
+async function toggleTaskWithDelay(taskId) {
+  const current = (state.tasks || []).find((t) => t.id === taskId);
+  const nextStatus = current?.status === 'done' ? 'pending' : 'done';
+  let stamp = null;
+  if (nextStatus === 'done') {
+    stamp = Date.now();
+    ui.completedAt[taskId] = stamp;
+  } else {
+    delete ui.completedAt[taskId];
+  }
+  await commit(toggleTaskDone(state, taskId));
+  if (nextStatus === 'done') {
+    window.setTimeout(() => {
+      const latest = (state.tasks || []).find((t) => t.id === taskId);
+      if (latest?.status === 'done' && ui.completedAt[taskId] === stamp) render();
+    }, DONE_HIDE_DELAY_MS + 40);
+  }
+}
+
+function trapModalFocus(e) {
+  const overlay = document.getElementById('modal-overlay');
+  if (!overlay || overlay.classList.contains('hidden')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeModal();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const items = Array.from(overlay.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+    .filter((el) => !el.disabled && el.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 function bindEvents() {
   document.getElementById('modal-close').addEventListener('click', closeModal);
   document.getElementById('modal-overlay').addEventListener('click', (e) => {
     if (e.target.id === 'modal-overlay') closeModal();
   });
+  document.addEventListener('keydown', trapModalFocus);
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -328,6 +495,7 @@ function bindEvents() {
     });
   });
 
+  document.getElementById('ram-fab').addEventListener('click', openRamModal);
   document.getElementById('btn-quick-capture').addEventListener('click', openQuickCaptureModal);
   document.getElementById('btn-import-json').addEventListener('click', openImportModal);
   document.getElementById('btn-export-json').addEventListener('click', exportJsonBackup);
@@ -343,7 +511,18 @@ function bindEvents() {
 
     if (action === 'close-modal') closeModal();
     else if (action === 'mobile-tab') { ui.mobileBoardTab = el.dataset.tab; render(); }
-    else if (action === 'toggle-task') await commit(toggleTaskDone(state, el.dataset.id));
+    else if (action === 'floating-category') {
+      ui.floatingCategory = el.dataset.category || 'all';
+      ui.floatingPage = 0;
+      render();
+    } else if (action === 'floating-page') {
+      ui.floatingPage = Number(el.dataset.page) || 0;
+      render();
+    } else if (action === 'toggle-done-drawer') {
+      if (el.dataset.scope === 'floating') ui.showDoneFloating = !ui.showDoneFloating;
+      else ui.showDoneDay = !ui.showDoneDay;
+      render();
+    } else if (action === 'toggle-task') await toggleTaskWithDelay(el.dataset.id);
     else if (action === 'delete-task') await commit(deleteTask(state, el.dataset.id));
     else if (action === 'move-to-today') {
       await commit(moveTaskToDate(state, el.dataset.id, ui.activeDate));
@@ -355,7 +534,7 @@ function bindEvents() {
       await commit(moveTaskToDate(state, el.dataset.id, el.dataset.date));
       openDayModal(el.dataset.date);
     } else if (action === 'toggle-task-modal') {
-      await commit(toggleTaskDone(state, el.dataset.id));
+      await toggleTaskWithDelay(el.dataset.id);
       openDayModal(el.dataset.date);
     } else if (action === 'delete-task-modal') {
       await commit(deleteTask(state, el.dataset.id));
@@ -382,11 +561,48 @@ function bindEvents() {
     } else if (action === 'pom-custom') {
       const val = window.prompt('Minutos para el Pomodoro (1 - 180):', String(state.pomodoro.modeMinutes || 25));
       if (val) await commit({ ...state, pomodoro: setPomodoroDuration(state.pomodoro, Number(val)) });
+    } else if (action === 'ram-promote-today') {
+      await commit(promoteRamToTask(state, el.dataset.id, ui.activeDate));
+      if (activeModal === 'ram') openRamModal();
+      showToast('Nota movida a Hoy.');
     } else if (action === 'ram-promote') {
       await commit(promoteRamToFloating(state, el.dataset.id));
+      if (activeModal === 'ram') openRamModal();
       showToast('Convertida en tarea flotante.');
     } else if (action === 'ram-discard') {
       await commit(discardRamItem(state, el.dataset.id));
+      if (activeModal === 'ram') openRamModal();
+    } else if (action === 'carryover-apply') {
+      const ids = Array.from(document.querySelectorAll('input[name="carryover-select"]:checked'))
+        .map((input) => input.value);
+      if (!ids.length) {
+        showToast('Selecciona al menos una tarea o déjalas flotantes.');
+        return;
+      }
+      const result = scheduleCarryoverToday(state, getTodayISO(), ids);
+      await commit(result.state);
+      closeModal();
+      const parts = [];
+      if (result.scheduledTodayIds.length) parts.push(`${result.scheduledTodayIds.length} programada(s) hoy`);
+      if (result.rescheduled.length) parts.push(`${result.rescheduled.length} reubicada(s) en próximos días`);
+      if (result.leftFloatingIds.length) parts.push(`${result.leftFloatingIds.length} sin hueco (flotante)`);
+      showToast(parts.join(' · ') || 'Sin cambios.');
+    } else if (action === 'et-quick-date') {
+      const dateInput = document.getElementById('et-date');
+      if (dateInput) dateInput.value = el.dataset.date || '';
+      document.querySelectorAll('[data-action="et-quick-date"]').forEach((btn) => {
+        const active = btn === el;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    } else if (action === 'et-duration') {
+      const durInput = document.getElementById('et-dur');
+      if (durInput) durInput.value = el.dataset.min;
+      document.querySelectorAll('[data-action="et-duration"]').forEach((btn) => {
+        const active = btn === el;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
     } else if (action === 'open-day-modal') {
       openDayModal(el.dataset.date);
     } else if (action === 'edit-task') {
@@ -452,17 +668,13 @@ function bindEvents() {
   });
 
   document.addEventListener('change', async (e) => {
-    if (e.target.matches('select[data-taxonomy-level]')) {
-      const container = e.target.closest('[data-taxonomy-fields]');
-      syncTaxonomyFields(container, e.target.dataset.taxonomyLevel);
+    if (e.target.matches('input[type="radio"][data-chip-level]')) {
+      const container = e.target.closest('[data-taxonomy-chips]');
+      syncTaxonomyChips(container, e.target.dataset.chipLevel);
       return;
     }
     if (e.target.dataset.action === 'toggle-flex') {
       await commit(toggleFlexibleWindow(state, e.target.dataset.date));
-    }
-    if (e.target.id === 'floating-category') {
-      ui.floatingCategory = e.target.value;
-      render();
     }
     if (e.target.id === 'import-file' && e.target.files?.[0]) {
       const text = await e.target.files[0].text();
@@ -474,6 +686,7 @@ function bindEvents() {
   document.addEventListener('input', (e) => {
     if (e.target.id === 'floating-search') {
       ui.floatingSearch = e.target.value;
+      ui.floatingPage = 0;
       render();
       const el = document.getElementById('floating-search');
       if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -486,13 +699,14 @@ function bindEvents() {
       const input = document.getElementById('ram-input');
       if (!input || !input.value.trim()) return;
       await commit(addRamItem(state, input.value));
+      openRamModal();
     }
     if (e.target.id === 'capture-form') {
       e.preventDefault();
       const text = document.getElementById('capture-text').value;
       const isFloating = document.getElementById('capture-floating').checked;
       const dateVal = document.getElementById('capture-date').value || null;
-      const taxonomy = readTaxonomyFields(document.getElementById('capture-form'), 'capture');
+      const taxonomy = readTaxonomyChips(e.target, 'capture');
       const energy = document.getElementById('capture-energy').value;
       const res = createBatchTasks(state, text, {
         date: isFloating ? null : dateVal,
@@ -508,7 +722,7 @@ function bindEvents() {
     if (e.target.id === 'day-task-form') {
       e.preventDefault();
       const dateISO = e.target.dataset.date;
-      const taxonomy = readTaxonomyFields(e.target, 'day');
+      const taxonomy = readTaxonomyChips(e.target, 'day');
       const res = createTask(state, {
         title: document.getElementById('dt-title').value,
         date: dateISO,
@@ -526,14 +740,15 @@ function bindEvents() {
     if (e.target.id === 'edit-task-form') {
       e.preventDefault();
       const taskId = e.target.dataset.id;
-      const taxonomy = readTaxonomyFields(e.target, 'edit');
+      const taxonomy = readTaxonomyChips(e.target, 'edit');
       const dateVal = document.getElementById('et-date').value || null;
+      const energy = e.target.querySelector('input[name="et-energy"]:checked')?.value || 'media';
       const nextState = updateTask(state, taskId, {
         title: document.getElementById('et-title').value,
         date: dateVal,
         startTime: document.getElementById('et-time').value,
         durationMin: Number(document.getElementById('et-dur').value || 30),
-        energy: document.getElementById('et-energy').value,
+        energy,
         notes: document.getElementById('et-notes').value,
         ...taxonomy
       });
@@ -554,8 +769,15 @@ function registerServiceWorker() {
 
 async function init() {
   state = await loadState();
+  const todayISO = getTodayISO();
+  const overdue = findOverdueTasks(state, todayISO);
+  if (overdue.length) {
+    state = carryOverdueToFloating(state, todayISO);
+    await saveState(state);
+  }
   bindEvents();
   render();
+  if (overdue.length) openCarryoverModal(overdue);
   registerServiceWorker();
 
   startLiveClock((now) => {

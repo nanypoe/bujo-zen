@@ -242,3 +242,239 @@ export function readTaxonomyFields(rootOrPrefix, maybePrefix) {
   }
   return normalizeTaxonomy({ category, subcategory, type: typeRaw, customLabel: null });
 }
+
+function chipRowHtml(name, options, selected, level) {
+  return options.map((opt) => {
+    const value = typeof opt === 'string' ? opt : opt.value;
+    const label = typeof opt === 'string' ? opt : opt.label;
+    return `<label class="chip">
+      <input type="radio" name="${esc(name)}" value="${esc(value)}" data-chip-level="${esc(level)}" ${value === selected ? 'checked' : ''} />
+      <span>${esc(label)}</span>
+    </label>`;
+  }).join('');
+}
+
+function checkedChip(container, name) {
+  const radios = container.querySelectorAll(`input[type="radio"][name="${name}"]`);
+  for (const radio of radios) {
+    if (radio.checked) return radio.value;
+  }
+  return '';
+}
+
+function subOptionsFor(category, currentSub = '') {
+  const names = uniqueNames(getSubcategories(category));
+  if (currentSub && !names.includes(currentSub)) names.push(currentSub);
+  return [
+    { value: '', label: 'Sin subcategoría' },
+    ...names.map((name) => ({ value: name, label: name }))
+  ];
+}
+
+function typeOptionsFor(category, subcategory, currentType = '') {
+  const names = uniqueNames(getTypes(category, subcategory));
+  if (currentType && !names.includes(currentType)) names.push(currentType);
+  return [
+    { value: '', label: 'Sin tipo' },
+    ...names.map((name) => ({ value: name, label: name }))
+  ];
+}
+
+export function renderTaxonomyChips(prefix, values = {}, options = {}) {
+  const initialCategory = values?.category || options.categories?.[0] || getCategoryNames()[0];
+  const tax = normalizeTaxonomy({ ...values, category: initialCategory });
+  const category = tax.category || initialCategory;
+  const categories = uniqueNames([
+    ...getCategoryNames(),
+    ...(options.categories || []),
+    category
+  ]);
+  if (!categories.includes(PERSONALIZADO)) categories.push(PERSONALIZADO);
+  const categoryOptions = categories.includes(category) ? categories : [...categories, category];
+  const isCustomCat = category === PERSONALIZADO;
+  const subcategory = isCustomCat ? null : (tax.subcategory || '');
+  const isCustomSub = subcategory === PERSONALIZADO;
+  const showType = !isCustomCat && Boolean(subcategory) && !isCustomSub;
+  const type = showType ? (tax.type || '') : '';
+  const isCustomType = type === PERSONALIZADO;
+  const customLabel = (isCustomCat || isCustomSub || isCustomType) ? (tax.customLabel || '') : '';
+  const customLabelTitle = isCustomSub ? 'Subcategoría personalizada' : 'Tipo personalizado';
+  const customLabelPlaceholder = isCustomSub ? 'Ej. Retrato editorial' : 'Ej. Sesión de estudio';
+
+  return `
+    <div class="chip-taxonomy" data-taxonomy-chips="${esc(prefix)}">
+      <fieldset class="chip-field">
+        <legend>Categoría</legend>
+        <div class="chip-row">
+          ${chipRowHtml(`${prefix}-category`, categoryOptions, category, 'category')}
+        </div>
+      </fieldset>
+
+      <div data-chip-section="categoryFree" class="chip-field ${isCustomCat ? '' : 'hidden'}">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="${esc(prefix)}-cat-name">Nombre de categoría personalizada</label>
+            <input id="${esc(prefix)}-cat-name" class="input" data-chip-free="categoryName" placeholder="Ej. Fotografía" value="${esc(isCustomCat ? customLabel : '')}" />
+          </div>
+          <div class="form-field">
+            <label for="${esc(prefix)}-sub-free">Subcategoría (opcional)</label>
+            <input id="${esc(prefix)}-sub-free" class="input" data-chip-free="subcategory" placeholder="Libre" value="${esc(isCustomCat ? (tax.subcategory || '') : '')}" />
+          </div>
+          <div class="form-field">
+            <label for="${esc(prefix)}-type-free">Tipo (opcional)</label>
+            <input id="${esc(prefix)}-type-free" class="input" data-chip-free="type" placeholder="Libre" value="${esc(isCustomCat ? (tax.type || '') : '')}" />
+          </div>
+        </div>
+      </div>
+
+      <div data-chip-section="subcategory" class="chip-field ${isCustomCat ? 'hidden' : ''}">
+        <fieldset class="chip-field">
+          <legend>Subcategoría (opcional)</legend>
+          <div class="chip-row" data-chip-row="subcategory">
+            ${chipRowHtml(`${prefix}-subcategory`, subOptionsFor(category, subcategory), subcategory, 'subcategory')}
+          </div>
+        </fieldset>
+      </div>
+
+      <div data-chip-section="type" class="chip-field ${showType ? '' : 'hidden'}">
+        <fieldset class="chip-field">
+          <legend>Tipo (opcional)</legend>
+          <div class="chip-row" data-chip-row="type">
+            ${showType ? chipRowHtml(`${prefix}-type`, typeOptionsFor(category, subcategory, type), type, 'type') : ''}
+          </div>
+        </fieldset>
+      </div>
+
+      <div data-chip-section="customLabel" class="chip-field ${(!isCustomCat && (isCustomSub || isCustomType)) ? '' : 'hidden'}">
+        <div class="form-field">
+          <label for="${esc(prefix)}-custom-label" data-chip-custom-label>${esc(customLabelTitle)}</label>
+          <input id="${esc(prefix)}-custom-label" class="input" data-chip-custom="label" placeholder="${esc(customLabelPlaceholder)}" value="${esc(customLabel)}" />
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function syncTaxonomyChips(container, changedLevel = null) {
+  if (!container) return;
+  const prefix = container.dataset.taxonomyChips;
+  const category = checkedChip(container, `${prefix}-category`) || getCategoryNames()[0];
+  const isCustomCat = category === PERSONALIZADO;
+  const catFree = container.querySelector('[data-chip-section="categoryFree"]');
+  const subSection = container.querySelector('[data-chip-section="subcategory"]');
+  const typeSection = container.querySelector('[data-chip-section="type"]');
+  const customSection = container.querySelector('[data-chip-section="customLabel"]');
+  const subRow = container.querySelector('[data-chip-row="subcategory"]');
+  const typeRow = container.querySelector('[data-chip-row="type"]');
+  const typeInput = container.querySelector('[data-chip-free="type"]');
+  const customLabelInput = container.querySelector('[data-chip-custom="label"]');
+  const customLabelTitle = container.querySelector('[data-chip-custom-label]');
+
+  if (changedLevel === 'category') {
+    const catNameInput = container.querySelector('[data-chip-free="categoryName"]');
+    const subFreeInput = container.querySelector('[data-chip-free="subcategory"]');
+    if (catNameInput) catNameInput.value = '';
+    if (subFreeInput) subFreeInput.value = '';
+    if (typeInput) typeInput.value = '';
+    if (customLabelInput) customLabelInput.value = '';
+  }
+
+  if (isCustomCat) {
+    catFree?.classList.remove('hidden');
+    subSection?.classList.add('hidden');
+    typeSection?.classList.add('hidden');
+    customSection?.classList.add('hidden');
+    return;
+  }
+
+  catFree?.classList.add('hidden');
+  subSection?.classList.remove('hidden');
+
+  let sub = checkedChip(container, `${prefix}-subcategory`);
+  if (changedLevel === 'category') sub = '';
+  const subOptions = subOptionsFor(category, '');
+  if (sub && !subOptions.some((o) => o.value === sub)) sub = '';
+  if (subRow) {
+    subRow.innerHTML = chipRowHtml(`${prefix}-subcategory`, subOptions, sub, 'subcategory');
+  }
+
+  if (!sub || sub === PERSONALIZADO) {
+    typeSection?.classList.add('hidden');
+    if (typeRow) typeRow.innerHTML = '';
+    if (sub === PERSONALIZADO) {
+      customSection?.classList.remove('hidden');
+      if (customLabelTitle) customLabelTitle.textContent = 'Subcategoría personalizada';
+      if (customLabelInput) {
+        customLabelInput.placeholder = 'Ej. Retrato editorial';
+        if (changedLevel === 'subcategory') customLabelInput.value = '';
+      }
+    } else {
+      customSection?.classList.add('hidden');
+      if (changedLevel === 'subcategory' && customLabelInput) customLabelInput.value = '';
+    }
+    return;
+  }
+
+  typeSection?.classList.remove('hidden');
+  const typeOptions = typeOptionsFor(category, sub, '');
+  let type = checkedChip(container, `${prefix}-type`);
+  if (changedLevel === 'subcategory') type = '';
+  if (type && !typeOptions.some((o) => o.value === type)) type = '';
+  if (typeRow) {
+    typeRow.innerHTML = chipRowHtml(`${prefix}-type`, typeOptions, type, 'type');
+  }
+  if (type === PERSONALIZADO) {
+    customSection?.classList.remove('hidden');
+    if (customLabelTitle) customLabelTitle.textContent = 'Tipo personalizado';
+    if (customLabelInput) {
+      customLabelInput.placeholder = 'Ej. Sesión de estudio';
+      if (changedLevel === 'type') customLabelInput.value = '';
+    }
+  } else {
+    customSection?.classList.add('hidden');
+    if (customLabelInput) customLabelInput.value = '';
+  }
+}
+
+export function readTaxonomyChips(rootOrPrefix, maybePrefix) {
+  const container = typeof rootOrPrefix === 'string'
+    ? document.querySelector(`[data-taxonomy-chips="${rootOrPrefix}"]`)
+    : (maybePrefix
+        ? rootOrPrefix?.querySelector?.(`[data-taxonomy-chips="${maybePrefix}"]`)
+        : rootOrPrefix?.querySelector?.('[data-taxonomy-chips]') || rootOrPrefix?.closest?.('[data-taxonomy-chips]'));
+
+  if (!container) return normalizeTaxonomy({ category: getCategoryNames()[0] });
+  const prefix = container.dataset.taxonomyChips;
+  const category = checkedChip(container, `${prefix}-category`) || getCategoryNames()[0];
+  const customInput = container.querySelector('[data-chip-custom="label"]');
+
+  if (category === PERSONALIZADO) {
+    const customLabel = container.querySelector('[data-chip-free="categoryName"]')?.value?.trim() || null;
+    const subcategory = container.querySelector('[data-chip-free="subcategory"]')?.value?.trim() || null;
+    const type = container.querySelector('[data-chip-free="type"]')?.value?.trim() || null;
+    return normalizeTaxonomy({ category, subcategory, type, customLabel });
+  }
+
+  const subcategory = checkedChip(container, `${prefix}-subcategory`) || null;
+  if (subcategory === PERSONALIZADO) {
+    return normalizeTaxonomy({
+      category,
+      subcategory,
+      type: null,
+      customLabel: customInput?.value?.trim() || null
+    });
+  }
+  if (!subcategory) {
+    return normalizeTaxonomy({ category, subcategory: null, type: null, customLabel: null });
+  }
+  const typeRaw = checkedChip(container, `${prefix}-type`) || null;
+  if (typeRaw === PERSONALIZADO) {
+    return normalizeTaxonomy({
+      category,
+      subcategory,
+      type: PERSONALIZADO,
+      customLabel: customInput?.value?.trim() || null
+    });
+  }
+  return normalizeTaxonomy({ category, subcategory, type: typeRaw, customLabel: null });
+}

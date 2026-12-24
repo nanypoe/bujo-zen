@@ -25,15 +25,19 @@ export function discardRamItem(state, ramId) {
   };
 }
 
-export function promoteRamToFloating(state, ramId) {
+export function promoteRamToTask(state, ramId, date = null) {
   const item = (state.ramQueue || []).find((r) => r.id === ramId);
   if (!item) return state;
   const next = createTask(state, {
     title: item.text,
-    date: null,
+    date: date || null,
     category: 'General',
     energy: 'media',
     durationMin: 25
   }).state;
   return discardRamItem(next, ramId);
+}
+
+export function promoteRamToFloating(state, ramId) {
+  return promoteRamToTask(state, ramId, null);
 }

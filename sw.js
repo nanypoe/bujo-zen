@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bujo-zen-v2';
+const CACHE_NAME = 'bujo-zen-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const ASSETS = [
   './features/timeblock.planner.js',
   './features/pomodoro.engine.js',
   './features/ram-queue.service.js',
+  './features/carryover.planner.js',
   './features/analytics.heatmap.js',
   './features/prompt-generator.service.js',
   './features/print.export.js',
