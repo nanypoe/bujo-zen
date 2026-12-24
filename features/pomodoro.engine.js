@@ -1,7 +1,7 @@
 /**
  * Motor Pomodoro inteligente: 5/10/15/25/45m + custom, pausa, +/-5m, ETA dinámico y persistencia.
  */
-import { calculateETAFromRemaining, pad2 } from '../core/clock.service.js';
+import { calculateETAFromRemaining, pad2, formatTimeHM } from '../core/clock.service.js';
 
 export const POMODORO_PRESETS = [5, 10, 15, 25, 45];
 
@@ -90,5 +90,35 @@ export function bindPomodoroTask(pomodoroState, taskId) {
   return {
     ...pomodoroState,
     taskId: taskId || null
+  };
+}
+
+export function getPomodoroElapsedSeconds(pomodoroState, now = new Date()) {
+  const snap = getPomodoroSnapshot(pomodoroState, now);
+  const total = (Number(snap.modeMinutes) || 25) * 60;
+  return Math.max(0, total - Math.max(0, snap.remainingSeconds));
+}
+
+export function stopPomodoroEarly(pomodoroState, now = new Date()) {
+  const elapsedSeconds = getPomodoroElapsedSeconds(pomodoroState, now);
+  const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+  let log = null;
+  if (elapsedMinutes >= 1) {
+    const startTime = formatTimeHM(new Date(now.getTime() - elapsedMinutes * 60000));
+    const endTime = formatTimeHM(now);
+    if (startTime < endTime) {
+      log = {
+        startTime,
+        endTime,
+        note: 'Pomodoro detenido antes',
+        kind: 'activity'
+      };
+    }
+  }
+  return {
+    pomodoro: resetPomodoro(pomodoroState),
+    elapsedSeconds,
+    elapsedMinutes,
+    log
   };
 }

@@ -27,7 +27,7 @@ export const TAXONOMY_CATALOG = [
     ])
   },
   {
-    name: 'Proyectos (Creación)',
+    name: 'Proyectos',
     subcategories: withDefaults([
       leaf('Programación'),
       leaf('Poesía'),
@@ -91,7 +91,7 @@ export const TAXONOMY_CATALOG = [
     ])
   },
   {
-    name: 'Servicios / Trabajos puntuales',
+    name: 'Negocios',
     subcategories: withDefaults([
       leaf('Consulta'),
       leaf('Reparación de consolas'),
@@ -212,15 +212,30 @@ export function parseTaxonomyRoute(input) {
     .slice(0, 3);
 }
 
+const CATEGORY_ALIASES = {
+  [normalizeKey('Proyectos (Creación)')]: 'Proyectos',
+  [normalizeKey('Servicios / Trabajos puntuales')]: 'Negocios'
+};
+
+const SUBCATEGORY_ALIASES = {
+  [normalizeKey('YouTube Chronopixel')]: 'YouTube'
+};
+
 function canonicalCategory(value) {
   const category = findCategory(value);
-  return category ? category.name : clean(value);
+  if (category) return category.name;
+  const alias = CATEGORY_ALIASES[normalizeKey(value)];
+  if (alias) return alias;
+  return clean(value);
 }
 
 function canonicalSubcategory(category, value) {
   if (isPersonalizado(value)) return PERSONALIZADO;
   const sub = findInNames(getSubcategories(category), value);
-  return sub || clean(value);
+  if (sub) return sub;
+  const alias = SUBCATEGORY_ALIASES[normalizeKey(value)];
+  if (alias && findInNames(getSubcategories(category), alias)) return alias;
+  return clean(value);
 }
 
 function canonicalType(category, subcategory, value) {

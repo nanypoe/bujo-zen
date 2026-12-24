@@ -18,8 +18,9 @@
  */
 import { startLiveClock, formatTimeHMS, getTodayISO, addDaysISO } from './core/clock.service.js';
 import { loadState, saveState } from './core/storage.indexeddb.js';
+import { listBackups, saveRotatingBackup, restoreBackup } from './core/backup.service.js';
 import { validateAndNormalizePayload } from './core/schema.validator.js';
-import { mergePayloads } from './core/sync.merge.js';
+import { planSyncPayload, syncStateWithPayload, mergePayloads } from './core/sync.merge.js';
 import {
   createTask,
   createBatchTasks,
@@ -31,6 +32,7 @@ import {
   incrementPomodoroDone,
   incrementTaskSegment,
   moveSubtask,
+  addTaskTimeLog,
   updateTask,
   getTaskTimeSummary,
   getCategories,
@@ -48,7 +50,9 @@ import {
   pausePomodoro,
   adjustPomodoroMinutes,
   resetPomodoro,
-  bindPomodoroTask
+  bindPomodoroTask,
+  stopPomodoroEarly,
+  getPomodoroElapsedSeconds
 } from './features/pomodoro.engine.js';
 import {
   addRamItem,
@@ -64,10 +68,13 @@ import {
   parseHM
 } from './features/carryover.planner.js';
 import { buildAiPromptTemplate } from './features/prompt-generator.service.js';
+import { shiftPeriodAnchor } from './features/analytics.heatmap.js';
+import { buildTaskAiPrompt, applyTaskJsonUnit, taskUnitToPayload } from './features/ai.task.service.js';
 import { triggerPrint } from './features/print.export.js';
 import { renderBoardView, DONE_HIDE_DELAY_MS } from './ui/views.board.js';
 import { renderCalendarView, shiftCalendarAnchor } from './ui/views.calendar.js';
 import { renderAnalyticsView } from './ui/views.analytics.js';
+import { renderHistoryView } from './ui/views.history.js';
 import { renderPrintHubView } from './ui/views.print-sheets.js';
 import {
   renderTaxonomyChips,
@@ -88,7 +95,13 @@ const ui = {
   showDoneDay: false,
   completedAt: {},
   analyticsCategory: '',
-  analyticsSubcategory: ''
+  analyticsSubcategory: '',
+  analyticsRange: 'week',
+  analyticsPeriodAnchor: null,
+  historySearch: '',
+  historyCategory: 'all',
+  historyFrom: '',
+  historyTo: ''
 };
 
 let state = null;
@@ -121,6 +134,25 @@ async function commit(nextState) {
   state = nextState;
   render();
   await saveState(state);
+  saveRotatingBackup(state);
+}
+
+function formatBackupTime(iso) {
+  try {
+    return new Date(iso).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
+  } catch (_) {
+    return String(iso || '');
+  }
+}
+
+function renderBackupsHtml() {
+  const backups = listBackups();
+  if (!backups.length) return '<div class="subtask-empty">Se crearán automáticamente al guardar cambios.</div>';
+  return backups.map((backup, index) => `
+    <div class="backup-row">
+      <span class="tabular">${esc(formatBackupTime(backup.savedAt))}</span>
+      <button class="btn btn-sm" type="button" data-action="restore-backup" data-index="${index}">Restaurar</button>
+    </div>`).join('');
 }
 
 function openModal(title, bodyHtml, type = '', options = {}) {
@@ -168,8 +200,12 @@ function render() {
   const ramCount = (state.ramQueue || []).length;
   const ramFab = document.getElementById('ram-fab');
   const ramBadge = document.getElementById('ram-fab-badge');
+  const quickToggle = document.getElementById('quick-fab-toggle');
   if (ramFab) {
     ramFab.setAttribute('aria-label', `Abrir notas rápidas, ${ramCount} ${ramCount === 1 ? 'nota' : 'notas'}`);
+  }
+  if (quickToggle) {
+    quickToggle.setAttribute('aria-label', `Abrir acciones rápidas, ${ramCount} ${ramCount === 1 ? 'nota' : 'notas'}`);
   }
   if (ramBadge) {
     ramBadge.textContent = String(ramCount);
@@ -179,6 +215,7 @@ function render() {
   try {
     if (ui.view === 'today') main.innerHTML = renderBoardView(state, ui);
     else if (ui.view === 'calendar') main.innerHTML = renderCalendarView(state, ui);
+    else if (ui.view === 'history') main.innerHTML = renderHistoryView(state, ui);
     else if (ui.view === 'analytics') main.innerHTML = renderAnalyticsView(state, ui);
     else if (ui.view === 'print') main.innerHTML = renderPrintHubView();
   } catch (err) {
@@ -494,7 +531,7 @@ function openDeleteTaskModal(taskId, returnTo = null) {
   `, 'confirm-delete', { returnTo });
 }
 
-function openDayCreateModal(dateISO) {
+function openDayCreateModal(dateISO, returnTo = { kind: 'day', date: dateISO }) {
   const cats = getCategories(state);
   openModal(`Nueva tarea · ${dateISO}`, `
     <form id="day-task-form" data-date="${dateISO}" class="form-grid">
@@ -540,7 +577,7 @@ function openDayCreateModal(dateISO) {
         </div>
       </div>
     </form>
-  `, 'day-create', { returnTo: { kind: 'day', date: dateISO } });
+  `, 'day-create', { returnTo });
 }
 
 function openEditTaskModal(taskId, returnTo = null) {
@@ -559,6 +596,9 @@ function openEditTaskModal(taskId, returnTo = null) {
   const subtasksDone = subtasks.filter((t) => t.status === 'done').length;
   const timeSummary = getTaskTimeSummary(task);
   const timeLogs = task.timeLogs || [];
+  const taskAiPrompt = buildTaskAiPrompt(task, state);
+  const recurringMinutes = (task.recurringLog || []).reduce((sum, entry) => sum + (Number(entry.minutes) || 0), 0);
+  const recurringCount = (task.recurringLog || []).length;
 
   const timeItems = timeLogs.map((log) => `
     <div class="time-log-item" data-log-id="${esc(log.id)}">
@@ -621,6 +661,11 @@ function openEditTaskModal(taskId, returnTo = null) {
           <label class="flex-row"><input id="et-recurring" type="checkbox" ${task.recurring ? 'checked' : ''} /><span>Repetir cada día (al tacharla pasa al día siguiente)</span></label>
           ${task.recurring ? `<button class="btn btn-amber btn-sm" type="button" data-action="et-finish-recurring" data-id="${esc(task.id)}">Finalizar definitivamente</button>` : ''}
         </div>
+        ${task.recurring || recurringCount ? `
+          <div class="recurring-summary">
+            <span class="badge badge-accent tabular">${recurringCount} ${recurringCount === 1 ? 'vez registrada' : 'veces registradas'}</span>
+            <span class="badge badge-amber tabular">${esc(formatMinutesShort(recurringMinutes))} acumulados</span>
+          </div>` : ''}
       </fieldset>
 
       <div class="form-grid">
@@ -713,6 +758,34 @@ function openEditTaskModal(taskId, returnTo = null) {
 
       ${renderTaxonomyChips('edit', task)}
 
+      <fieldset class="chip-field ai-task-field">
+        <legend>Organizar con IA</legend>
+        <details class="ai-prompt-details">
+          <summary>1. Prompt para reorganizar esta tarea</summary>
+          <div class="stack" style="margin-top:8px;">
+            <textarea id="et-ai-prompt" class="textarea" rows="6" readonly>${esc(taskAiPrompt)}</textarea>
+            <div class="flex-row" style="justify-content:flex-end;">
+              <button class="btn btn-amber btn-sm" type="button" id="btn-copy-task-ai-prompt">Copiar prompt</button>
+            </div>
+          </div>
+        </details>
+        <details class="ai-prompt-details" style="margin-top:8px;">
+          <summary>2. Pegar JSON para actualizar esta tarea</summary>
+          <div class="stack" style="margin-top:8px;">
+            <div class="form-field">
+              <label for="et-ai-file">Importar archivo .json de esta tarea (opcional)</label>
+              <input id="et-ai-file" class="input" type="file" accept=".json,application/json" />
+            </div>
+            <textarea id="et-ai-json" class="textarea" rows="5" placeholder='{"task": {"id": "...", "title": "...", "subtasks": [...]}}'></textarea>
+            <div class="flex-row" style="justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
+              <span class="subtask-help">Actualiza los campos de esta tarea y crea o actualiza sus subtareas. Conserva fecha, estado, pomodoros, tiempo e historial.</span>
+              <button class="btn btn-primary btn-sm" type="button" data-action="apply-task-ai-json">Aplicar JSON a esta tarea</button>
+            </div>
+            <div id="et-ai-feedback" class="subtask-help" role="status"></div>
+          </div>
+        </details>
+      </fieldset>
+
       <div class="form-field">
         <label for="et-notes">Notas</label>
         <textarea id="et-notes" class="textarea" rows="2">${esc(task.notes || '')}</textarea>
@@ -768,6 +841,7 @@ function openCompletionModal(taskId, returnTo = null) {
         </div>
         <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
           <button class="btn" type="button" data-action="close-modal">Solo completar</button>
+          <button class="btn btn-terra" type="button" data-action="undo-complete-task" data-id="${esc(task.id)}">Deshacer</button>
           <button class="btn btn-primary" type="submit">Crear derivada</button>
         </div>
       </form>
@@ -775,24 +849,135 @@ function openCompletionModal(taskId, returnTo = null) {
   `, 'completion', { returnTo });
 }
 
+function openPomodoroStopModal() {
+  const now = new Date();
+  const snap = getPomodoroSnapshot(state.pomodoro, now);
+  const elapsedSeconds = getPomodoroElapsedSeconds(state.pomodoro, now);
+  const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+  const elapsedRest = elapsedSeconds % 60;
+  const task = snap.taskId ? (state.tasks || []).find((t) => t.id === snap.taskId) : null;
+  const elapsedLabel = `${elapsedMinutes}m ${String(elapsedRest).padStart(2, '0')}s`;
+  openModal('¿Detener Pomodoro?', `
+    <div class="stack">
+      <div class="completion-summary">
+        <strong>${esc(snap.display)} restantes</strong>
+        <span class="completion-meta tabular">Transcurrido: ${esc(elapsedLabel)} de ${snap.modeMinutes} min</span>
+      </div>
+      <p class="carryover-hint">${task
+        ? `El tiempo transcurrido se guardará como tiempo real en <strong>${esc(task.title)}</strong> y el temporizador volverá a ${snap.modeMinutes} min.`
+        : `No hay una tarea vinculada al Pomodoro, así que solo se detendrá y reiniciará el temporizador a ${snap.modeMinutes} min.`}</p>
+      <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
+        <button class="btn" type="button" data-action="close-modal">Seguir con el Pomodoro</button>
+        <button class="btn btn-terra" type="button" data-action="pom-stop-confirm">Sí, detener</button>
+      </div>
+    </div>
+  `, 'pom-stop', { returnTo: null });
+}
+
+function openAiImportModal() {
+  const prompt = buildAiPromptTemplate(ui.activeDate);
+  openModal('Agregar tareas desde IA', `
+    <div class="stack">
+      <p class="carryover-hint">Este flujo <strong>solo añade</strong> tareas y notas nuevas a lo que ya tienes: no reemplaza ni borra tareas locales. Ideal para pegar la respuesta JSON de una IA.</p>
+      <details class="ai-prompt-details">
+        <summary>Ver y copiar prompt para IA</summary>
+        <div class="stack" style="margin-top:8px;">
+          <textarea id="ai-prompt-box" class="textarea" rows="6" readonly>${esc(prompt)}</textarea>
+          <div class="flex-row" style="justify-content:flex-end;">
+            <button class="btn btn-amber btn-sm" type="button" id="btn-copy-prompt">Copiar prompt</button>
+          </div>
+        </div>
+      </details>
+      <div class="form-field">
+        <label for="ai-import-file">Cargar archivo .json de la IA (opcional)</label>
+        <input id="ai-import-file" class="input" type="file" accept=".json,application/json" />
+      </div>
+      <div class="form-field">
+        <label for="ai-import-textarea">Pegar respuesta JSON de la IA</label>
+        <textarea id="ai-import-textarea" class="textarea" rows="7" placeholder='{"tasks": [{"title": "Nueva tarea", "date": "2026-12-25", "category": "Trabajo"}]}'></textarea>
+      </div>
+      <div id="ai-import-preview" style="font-size:12.5px;color:var(--ink-muted);"></div>
+      <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
+        <button class="btn btn-sm" type="button" id="btn-ai-preview">Vista previa</button>
+        <button class="btn btn-primary" type="button" id="btn-ai-apply">Agregar tareas nuevas</button>
+      </div>
+    </div>
+  `, 'ai-import', { returnTo: null });
+}
+
+function parseAiImportInput(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (_) {
+    return validateAndNormalizePayload(raw);
+  }
+  const isStandardPayload = Array.isArray(parsed)
+    || (parsed && typeof parsed === 'object' && ['tasks', 'tareas', 'floating', 'flotantes', 'ramQueue'].some((key) => Array.isArray(parsed[key])));
+  if (!isStandardPayload && parsed && typeof parsed === 'object' && (parsed.task || parsed.tarea || parsed.title || parsed.titulo)) {
+    const unit = taskUnitToPayload(raw);
+    if (!unit.ok) return { ok: false, errors: [unit.error], payload: null };
+    return { ok: true, errors: [], payload: unit.payload };
+  }
+  return validateAndNormalizePayload(raw);
+}
+
 function openImportModal() {
-  openModal('Importar JSON / Programación de IA', `
+  openModal('Sincronizar / Importar JSON', `
     <div class="stack">
       <div class="form-field">
-        <label>Cargar archivo .json o pegar JSON directamente</label>
+        <label for="import-file">Cargar archivo .json</label>
         <input id="import-file" class="input" type="file" accept=".json,application/json" />
       </div>
-      <textarea id="import-textarea" class="textarea" rows="7" placeholder='{"tasks": [...], "floating": [...]}'></textarea>
+      <div class="form-field">
+        <label for="import-textarea">...o pegar el JSON directamente</label>
+        <textarea id="import-textarea" class="textarea" rows="7" placeholder='{"tasks": [...], "ramQueue": [...]}'></textarea>
+      </div>
+      <fieldset class="chip-field">
+        <legend>Modo de importación</legend>
+        <div class="chip-row">
+          <label class="chip"><input type="radio" name="import-mode" value="sync" checked /><span>Sincronizar (reemplazar)</span></label>
+          <label class="chip"><input type="radio" name="import-mode" value="merge" /><span>Fusionar sin borrar</span></label>
+        </div>
+      </fieldset>
+      <p class="carryover-hint">Sincronizar deja este dispositivo exactamente como el archivo: añade lo nuevo, actualiza lo existente y elimina lo que ya no está en el JSON. Fusionar solo añade lo que falta sin borrar datos locales.</p>
       <div id="import-preview" style="font-size:12.5px;color:var(--ink-muted);"></div>
-      <div class="flex-row" style="justify-content:space-between;">
-        <button class="btn btn-amber btn-sm" type="button" data-action="open-ai-prompt">Ver Prompt IA</button>
-        <div class="flex-row">
+      <div id="import-sync-warning" class="import-sync-warning hidden"></div>
+      <details class="ai-prompt-details backup-details">
+        <summary>Copias automáticas locales (${listBackups().length})</summary>
+        <div class="stack" style="margin-top:8px;">
+          ${renderBackupsHtml()}
+        </div>
+      </details>
+      <div class="flex-row" style="justify-content:space-between;flex-wrap:wrap;">
+        <button class="btn btn-amber btn-sm" type="button" data-action="open-ai-import">Agregar tareas desde IA</button>
+        <div class="flex-row" style="flex-wrap:wrap;">
           <button class="btn btn-sm" type="button" id="btn-preview-import">Vista previa</button>
-          <button class="btn btn-primary btn-sm" type="button" id="btn-confirm-import">Fusionar sin duplicados</button>
+          <button class="btn btn-primary btn-sm" type="button" id="btn-confirm-import">Aplicar importación</button>
         </div>
       </div>
     </div>
   `, 'import', { returnTo: null });
+}
+
+function openRestoreBackupModal(index) {
+  const backups = listBackups();
+  const backup = backups[Number(index)];
+  if (!backup) {
+    showToast('La copia automática ya no está disponible.');
+    return;
+  }
+  const tasksCount = (backup.state?.tasks || []).length;
+  const notesCount = (backup.state?.ramQueue || []).length;
+  openModal('Restaurar copia automática', `
+    <div class="stack">
+      <p class="carryover-hint">Se reemplazará el estado actual por la copia guardada el <strong>${esc(formatBackupTime(backup.savedAt))}</strong> (${tasksCount} tareas, ${notesCount} notas).</p>
+      <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
+        <button class="btn" type="button" data-action="close-modal">Cancelar</button>
+        <button class="btn btn-terra" type="button" data-action="confirm-restore-backup" data-index="${Number(index)}">Sí, restaurar copia</button>
+      </div>
+    </div>
+  `, 'restore-backup', { returnTo: null });
 }
 
 function openAiPromptModal() {
@@ -886,7 +1071,35 @@ function bindEvents() {
     });
   });
 
-  document.getElementById('ram-fab').addEventListener('click', openRamModal);
+  const quickMenu = document.getElementById('quick-fab-menu');
+  const quickToggle = document.getElementById('quick-fab-toggle');
+  const setQuickMenu = (open) => {
+    quickMenu.classList.toggle('hidden', !open);
+    quickToggle.setAttribute('aria-expanded', String(open));
+  };
+  quickToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = quickMenu.classList.contains('hidden');
+    setQuickMenu(open);
+    if (open) quickMenu.querySelector('button')?.focus();
+  });
+  document.getElementById('ram-fab').addEventListener('click', () => {
+    setQuickMenu(false);
+    openRamModal();
+  });
+  document.getElementById('quick-add-task').addEventListener('click', () => {
+    setQuickMenu(false);
+    openDayCreateModal(ui.activeDate, null);
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.quick-fab-wrap')) setQuickMenu(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !quickMenu.classList.contains('hidden')) {
+      setQuickMenu(false);
+      quickToggle.focus();
+    }
+  });
   document.getElementById('btn-quick-capture').addEventListener('click', openQuickCaptureModal);
   document.getElementById('btn-import-json').addEventListener('click', openImportModal);
   document.getElementById('btn-export-json').addEventListener('click', exportJsonBackup);
@@ -956,6 +1169,12 @@ function bindEvents() {
       await commit(finishRecurringTask(state, el.dataset.id, getTodayISO()));
       closeModal();
       showToast('Tarea recurrente finalizada definitivamente.');
+    } else if (action === 'undo-complete-task') {
+      const id = el.dataset.id;
+      delete ui.completedAt[id];
+      await commit(updateTask(state, id, { status: 'pending' }));
+      closeModal();
+      showToast('Tarea reabierta como pendiente.');
     } else if (action === 'subtask-move') {
       const row = el.closest('.subtask-item');
       const list = row?.parentElement;
@@ -981,6 +1200,23 @@ function bindEvents() {
       pendingOpenSubtask = { childId: el.dataset.id, parentId: form.dataset.id };
       form.requestSubmit();
       if (pendingOpenSubtask) pendingOpenSubtask = null;
+    } else if (action === 'apply-task-ai-json') {
+      const form = document.getElementById('edit-task-form');
+      const taskId = form?.dataset.id;
+      const raw = document.getElementById('et-ai-json')?.value || '';
+      const feedback = document.getElementById('et-ai-feedback');
+      if (!taskId) return;
+      const result = applyTaskJsonUnit(state, taskId, raw);
+      if (!result.ok) {
+        const message = result.error || 'No se pudo aplicar el JSON.';
+        if (feedback) feedback.textContent = message;
+        showToast(message);
+        return;
+      }
+      await commit(result.state);
+      const nextReturn = modalReturn;
+      openEditTaskModal(taskId, nextReturn);
+      showToast(`Tarea actualizada desde IA · ${result.summary.createdSubtasks} subtareas nuevas · ${result.summary.updatedSubtasks} actualizadas.`);
     } else if (action === 'time-log-remove') {
       const row = el.closest('.time-log-item');
       if (row) {
@@ -1004,11 +1240,39 @@ function bindEvents() {
       await commit({ ...state, pomodoro: adjustPomodoroMinutes(state.pomodoro, delta) });
     } else if (action === 'pom-reset') {
       await commit({ ...state, pomodoro: resetPomodoro(state.pomodoro) });
+    } else if (action === 'pom-stop-ask') {
+      openPomodoroStopModal();
+    } else if (action === 'pom-stop-confirm') {
+      const taskId = state.pomodoro.taskId;
+      const result = stopPomodoroEarly(state.pomodoro, new Date());
+      let nextState = { ...state, pomodoro: result.pomodoro };
+      let logged = false;
+      if (result.log && taskId && (state.tasks || []).some((t) => t.id === taskId)) {
+        nextState = addTaskTimeLog(nextState, taskId, result.log);
+        logged = true;
+      }
+      lastPomNotify = false;
+      await commit(nextState);
+      closeModal();
+      if (logged) showToast(`Pomodoro detenido: ${result.elapsedMinutes} min guardados como tiempo real.`);
+      else if (result.elapsedMinutes > 0) showToast(`Pomodoro detenido (${result.elapsedMinutes} min).`);
+      else showToast('Pomodoro detenido y reiniciado.');
     } else if (action === 'pom-preset') {
       await commit({ ...state, pomodoro: setPomodoroDuration(state.pomodoro, Number(el.dataset.min)) });
     } else if (action === 'pom-custom') {
       const val = window.prompt('Minutos para el Pomodoro (1 - 180):', String(state.pomodoro.modeMinutes || 25));
       if (val) await commit({ ...state, pomodoro: setPomodoroDuration(state.pomodoro, Number(val)) });
+    } else if (action === 'restore-backup') {
+      openRestoreBackupModal(Number(el.dataset.index));
+    } else if (action === 'confirm-restore-backup') {
+      const restored = restoreBackup(Number(el.dataset.index));
+      if (!restored) {
+        showToast('No se pudo restaurar esa copia.');
+        return;
+      }
+      await commit(restored);
+      closeModal();
+      showToast('Copia automática restaurada.');
     } else if (action === 'ram-open') {
       openNoteModal(el.dataset.id);
     } else if (action === 'ram-to-task-form') {
@@ -1052,6 +1316,26 @@ function bindEvents() {
       openDayModal(el.dataset.date);
     } else if (action === 'edit-task') {
       openEditTaskModal(el.dataset.id, el.dataset.date ? { kind: 'day', date: el.dataset.date } : null);
+    } else if (action === 'analytics-range') {
+      ui.analyticsRange = el.dataset.range || 'week';
+      render();
+    } else if (action === 'analytics-period-prev') {
+      const base = ui.analyticsPeriodAnchor || getTodayISO();
+      ui.analyticsPeriodAnchor = shiftPeriodAnchor(base, ui.analyticsRange, -1);
+      render();
+    } else if (action === 'analytics-period-next') {
+      const base = ui.analyticsPeriodAnchor || getTodayISO();
+      ui.analyticsPeriodAnchor = shiftPeriodAnchor(base, ui.analyticsRange, 1);
+      render();
+    } else if (action === 'analytics-period-today') {
+      ui.analyticsPeriodAnchor = null;
+      render();
+    } else if (action === 'history-clear') {
+      ui.historySearch = '';
+      ui.historyCategory = 'all';
+      ui.historyFrom = '';
+      ui.historyTo = '';
+      render();
     } else if (action === 'analytics-drill') {
       ui.analyticsCategory = el.dataset.category || '';
       ui.analyticsSubcategory = el.dataset.subcategory || '';
@@ -1067,6 +1351,8 @@ function bindEvents() {
       render();
     } else if (action === 'open-ai-prompt') {
       openAiPromptModal();
+    } else if (action === 'open-ai-import') {
+      openAiImportModal();
     } else if (action === 'print-mode') {
       triggerPrint(state, el.dataset.mode, ui.calendarAnchor || ui.activeDate, {
         orientation: el.dataset.orientation
@@ -1081,8 +1367,8 @@ function bindEvents() {
   });
 
   document.addEventListener('click', async (e) => {
-    if (e.target.id === 'btn-copy-prompt') {
-      const box = document.getElementById('ai-prompt-box');
+    if (e.target.id === 'btn-copy-prompt' || e.target.id === 'btn-copy-task-ai-prompt') {
+      const box = document.getElementById(e.target.id === 'btn-copy-task-ai-prompt' ? 'et-ai-prompt' : 'ai-prompt-box');
       if (box) {
         try {
           await navigator.clipboard.writeText(box.value);
@@ -1093,21 +1379,85 @@ function bindEvents() {
         }
       }
     }
-    if (e.target.id === 'btn-preview-import' || e.target.id === 'btn-confirm-import') {
-      const raw = document.getElementById('import-textarea')?.value || '';
-      const res = validateAndNormalizePayload(raw);
-      const preview = document.getElementById('import-preview');
+    if (e.target.id === 'btn-ai-preview' || e.target.id === 'btn-ai-apply') {
+      const raw = document.getElementById('ai-import-textarea')?.value || '';
+      const res = parseAiImportInput(raw);
+      const preview = document.getElementById('ai-import-preview');
       if (!res.ok) {
         if (preview) preview.textContent = res.errors.join(' ') || 'Sin elementos válidos.';
         return;
       }
-      if (e.target.id === 'btn-preview-import') {
-        preview.textContent = `Válido: ${res.payload.tasks.length} tareas y ${res.payload.ramQueue.length} notas listas para fusionar.`;
-      } else {
-        const merged = mergePayloads(state, res.payload);
+      const merged = mergePayloads(state, res.payload);
+      if (preview) {
+        preview.textContent = `Respuesta válida: ${res.payload.tasks.length} tareas y ${res.payload.ramQueue.length} notas. Se añadirán ${merged.summary.addedTasks} tareas nuevas y ${merged.summary.addedRam} notas; se omitirán ${merged.summary.skippedTasks} duplicadas. Tus tareas actuales se conservan.`;
+      }
+      if (e.target.id === 'btn-ai-apply') {
         await commit(merged.nextState);
         closeModal();
-        showToast(`Importación: +${merged.summary.addedTasks} tareas, ${merged.summary.skippedTasks} omitidas por duplicado.`);
+        showToast(`IA: +${merged.summary.addedTasks} tareas nuevas, ${merged.summary.skippedTasks} omitidas por duplicado.`);
+      }
+      return;
+    }
+    if (e.target.id === 'btn-sync-cancel') {
+      document.getElementById('import-sync-warning')?.classList.add('hidden');
+      return;
+    }
+    if (e.target.id === 'btn-preview-import' || e.target.id === 'btn-confirm-import' || e.target.id === 'btn-sync-confirm') {
+      const raw = document.getElementById('import-textarea')?.value || '';
+      const res = validateAndNormalizePayload(raw);
+      const preview = document.getElementById('import-preview');
+      const warning = document.getElementById('import-sync-warning');
+      const mode = document.querySelector('input[name="import-mode"]:checked')?.value || 'sync';
+      if (!res.ok) {
+        if (preview) preview.textContent = res.errors.join(' ') || 'Sin elementos válidos.';
+        warning?.classList.add('hidden');
+        return;
+      }
+      if (mode === 'merge' && e.target.id !== 'btn-sync-confirm') {
+        if (preview) {
+          preview.textContent = `Válido: ${res.payload.tasks.length} tareas y ${res.payload.ramQueue.length} notas listas para fusionar.`;
+        }
+        warning?.classList.add('hidden');
+        if (e.target.id === 'btn-confirm-import') {
+          const merged = mergePayloads(state, res.payload);
+          await commit(merged.nextState);
+          closeModal();
+          showToast(`Importación: +${merged.summary.addedTasks} tareas, ${merged.summary.skippedTasks} omitidas por duplicado.`);
+        }
+        return;
+      }
+      const plan = planSyncPayload(state, res.payload);
+      const summaryText = `Archivo: ${res.payload.tasks.length} tareas y ${res.payload.ramQueue.length} notas. Sincronizar añadirá ${plan.tasks.added}, actualizará ${plan.tasks.updated} y eliminará ${plan.tasks.removed} tareas locales; notas: +${plan.ram.added}, ~${plan.ram.updated}, −${plan.ram.removed}.`;
+      if (preview) preview.textContent = summaryText;
+      if (e.target.id === 'btn-preview-import') {
+        warning?.classList.add('hidden');
+        return;
+      }
+      if (e.target.id === 'btn-confirm-import') {
+        if (!warning) return;
+        const removedTasksHtml = plan.removedTaskTitles.length
+          ? `<div class="sync-removed-title">Tareas locales que se eliminarán:</div><ul class="sync-removed-list">${plan.removedTaskTitles.slice(0, 12).map((title) => `<li>${esc(title)}</li>`).join('')}${plan.removedTaskTitles.length > 12 ? `<li>… y ${plan.removedTaskTitles.length - 12} más</li>` : ''}</ul>`
+          : '';
+        const removedNotesHtml = plan.removedNotePreviews.length
+          ? `<div class="sync-removed-title">Notas locales que se eliminarán:</div><ul class="sync-removed-list">${plan.removedNotePreviews.slice(0, 6).map((text) => `<li>${esc(text)}</li>`).join('')}${plan.removedNotePreviews.length > 6 ? `<li>… y ${plan.removedNotePreviews.length - 6} más</li>` : ''}</ul>`
+          : '';
+        warning.innerHTML = `
+          <div class="delete-warning"><strong>Sincronización:</strong> se reemplazarán las tareas, notas y ajustes diarios locales por los del archivo.</div>
+          <div class="sync-summary tabular">Tareas: +${plan.tasks.added} nuevas · ~${plan.tasks.updated} actualizadas · −${plan.tasks.removed} eliminadas. Notas: +${plan.ram.added} · ~${plan.ram.updated} · −${plan.ram.removed}.</div>
+          ${removedTasksHtml}
+          ${removedNotesHtml}
+          <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
+            <button class="btn btn-sm" type="button" id="btn-sync-cancel">Cancelar</button>
+            <button class="btn btn-terra btn-sm" type="button" id="btn-sync-confirm">Sí, sincronizar</button>
+          </div>`;
+        warning.classList.remove('hidden');
+        return;
+      }
+      if (e.target.id === 'btn-sync-confirm') {
+        const synced = syncStateWithPayload(state, res.payload);
+        await commit(synced);
+        closeModal();
+        showToast(`Sincronización completada: +${plan.tasks.added} tareas, −${plan.tasks.removed} eliminadas, ${res.payload.ramQueue.length} notas.`);
       }
     }
   });
@@ -1121,14 +1471,50 @@ function bindEvents() {
     if (e.target.dataset.action === 'toggle-flex') {
       await commit(toggleFlexibleWindow(state, e.target.dataset.date));
     }
-    if (e.target.id === 'import-file' && e.target.files?.[0]) {
+    if ((e.target.id === 'import-file' || e.target.id === 'ai-import-file' || e.target.id === 'et-ai-file') && e.target.files?.[0]) {
       const text = await e.target.files[0].text();
-      const ta = document.getElementById('import-textarea');
+      const targetId = e.target.id === 'ai-import-file'
+        ? 'ai-import-textarea'
+        : e.target.id === 'et-ai-file'
+          ? 'et-ai-json'
+          : 'import-textarea';
+      const ta = document.getElementById(targetId);
       if (ta) ta.value = text;
+      document.getElementById('import-sync-warning')?.classList.add('hidden');
+      if (e.target.id === 'ai-import-file') {
+        const preview = document.getElementById('ai-import-preview');
+        if (preview) preview.textContent = '';
+      }
+      if (e.target.id === 'et-ai-file') {
+        const feedback = document.getElementById('et-ai-feedback');
+        if (feedback) feedback.textContent = '';
+      }
+    }
+    if (e.target.name === 'import-mode') {
+      document.getElementById('import-sync-warning')?.classList.add('hidden');
+    }
+    if (e.target.id === 'history-category' || e.target.id === 'history-from' || e.target.id === 'history-to') {
+      if (e.target.id === 'history-category') ui.historyCategory = e.target.value || 'all';
+      if (e.target.id === 'history-from') ui.historyFrom = e.target.value || '';
+      if (e.target.id === 'history-to') ui.historyTo = e.target.value || '';
+      render();
     }
   });
 
   document.addEventListener('input', (e) => {
+    if (e.target.id === 'import-textarea') {
+      document.getElementById('import-sync-warning')?.classList.add('hidden');
+    }
+    if (e.target.id === 'ai-import-textarea') {
+      const preview = document.getElementById('ai-import-preview');
+      if (preview) preview.textContent = '';
+    }
+    if (e.target.id === 'history-search') {
+      ui.historySearch = e.target.value;
+      render();
+      const el = document.getElementById('history-search');
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    }
     if (e.target.id === 'floating-search') {
       ui.floatingSearch = e.target.value;
       ui.floatingPage = 0;
@@ -1185,6 +1571,7 @@ function bindEvents() {
       if (res.task) {
         await commit(res.state);
         closeModal();
+        showToast('Tarea agregada.');
       }
     }
     if (e.target.id === 'edit-task-form') {
@@ -1348,6 +1735,12 @@ async function init() {
   bindEvents();
   render();
   if (overdue.length) openCarryoverModal(overdue);
+  const shortcutAction = new URLSearchParams(window.location.search).get('action');
+  if (shortcutAction === 'new-task' || shortcutAction === 'quick-note') {
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    if (shortcutAction === 'new-task') openDayCreateModal(ui.activeDate, null);
+    else openRamModal();
+  }
   registerServiceWorker();
 
   startLiveClock((now) => {

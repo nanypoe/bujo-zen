@@ -54,6 +54,18 @@ export function normalizeTimeLog(raw) {
   };
 }
 
+export function normalizeRecurringLogEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const date = normalizeDate(raw.date || raw.fecha);
+  if (!date) return null;
+  const minutes = Math.max(0, Math.min(1440, Math.round(Number(raw.minutes ?? raw.minutos ?? 0) || 0)));
+  return {
+    id: String(raw.id || makeId('rec')),
+    date,
+    minutes
+  };
+}
+
 export function normalizeTask(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const title = String(raw.title || raw.titulo || '').trim();
@@ -83,6 +95,8 @@ export function normalizeTask(raw) {
   const recurring = Boolean(raw.recurring ?? raw.repite ?? raw.recurrente ?? false);
   const rawLogs = Array.isArray(raw.timeLogs) ? raw.timeLogs : (Array.isArray(raw.registrosTiempo) ? raw.registrosTiempo : []);
   const timeLogs = rawLogs.map(normalizeTimeLog).filter(Boolean);
+  const rawRecurringLog = Array.isArray(raw.recurringLog) ? raw.recurringLog : [];
+  const recurringLog = rawRecurringLog.map(normalizeRecurringLogEntry).filter(Boolean);
 
   return {
     id: String(raw.id || makeId('t')),
@@ -107,6 +121,7 @@ export function normalizeTask(raw) {
     relation,
     order,
     recurring,
+    recurringLog,
     timeLogs,
     notes: String(raw.notes || raw.notas || '').trim(),
     createdAt: raw.createdAt || new Date().toISOString(),

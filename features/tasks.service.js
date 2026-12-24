@@ -132,12 +132,21 @@ export function toggleTaskDone(state, taskId) {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) return state;
   if (task.recurring) {
-    // Hábito diario: al tacharlo se reprograma para el día siguiente en vez de cerrarse.
+    // Hábito diario: al tacharlo se reprograma para el día siguiente y acumula la ocurrencia.
     if (task.status === 'done') {
       return updateTask(state, taskId, { status: 'pending', date: getTodayISO() });
     }
     const baseDate = task.date || getTodayISO();
-    return updateTask(state, taskId, { status: 'pending', date: addDaysISO(baseDate, 1) });
+    const entry = {
+      id: makeId('rec'),
+      date: baseDate,
+      minutes: Math.max(0, Math.min(1440, Math.round(Number(task.durationMin) || 0)))
+    };
+    return updateTask(state, taskId, {
+      status: 'pending',
+      date: addDaysISO(baseDate, 1),
+      recurringLog: [...(task.recurringLog || []), entry].slice(-1000)
+    });
   }
   const nextStatus = task.status === 'done' ? 'pending' : 'done';
   return updateTask(state, taskId, { status: nextStatus });
@@ -206,6 +215,22 @@ export function incrementPomodoroDone(state, taskId, delta = 1) {
   if (!task) return state;
   const next = Math.max(0, Math.min(20, (task.pomsDone || 0) + delta));
   return updateTask(state, taskId, { pomsDone: next });
+}
+
+export function addTaskTimeLog(state, taskId, logInput) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task) return state;
+  const normalized = normalizeTask({
+    ...task,
+    timeLogs: [...(task.timeLogs || []), logInput]
+  });
+  if (!normalized) return state;
+  return {
+    ...state,
+    tasks: (state.tasks || []).map((t) => (
+      t.id === taskId ? { ...normalized, updatedAt: new Date().toISOString() } : t
+    ))
+  };
 }
 
 export function setTaskSegments(state, taskId, done) {
@@ -322,6 +347,42 @@ export function getCategories(state) {
     if (resolved.categoryLabel) set.add(resolved.categoryLabel);
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+}
+
+export function getCompletedHistory(state, { search = '', category = 'all', from = '', to = '' } = {}) {
+  const allTasks = state.tasks || [];
+  const byId = new Map(allTasks.map((t) => [t.id, t]));
+  const query = String(search || '').trim().toLowerCase();
+  const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+  return allTasks
+    .filter((t) => t.status === 'done')
+    .map((t) => {
+      const tax = resolveTaxonomy(t);
+      const parent = t.parentId ? byId.get(t.parentId) : null;
+      const completedDate = t.date || String(t.updatedAt || '').slice(0, 10);
+      return {
+        ...t,
+        completedDate,
+        categoryLabel: tax.categoryLabel,
+        subcategoryLabel: tax.subcategoryLabel,
+        typeLabel: tax.typeLabel,
+        parentTitle: parent?.title || ''
+      };
+    })
+    .filter((t) => {
+      if (from && (!t.completedDate || t.completedDate < from)) return false;
+      if (to && (!t.completedDate || t.completedDate > to)) return false;
+      if (category && category !== 'all' && t.categoryLabel !== category) return false;
+      if (tokens.length) {
+        const haystack = [t.title, t.notes, t.categoryLabel, t.subcategoryLabel, t.typeLabel, t.parentTitle]
+          .filter(Boolean).join(' ').toLowerCase();
+        if (!tokens.every((token) => haystack.includes(token))) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (b.completedDate || '').localeCompare(a.completedDate || '')
+      || (b.updatedAt || '').localeCompare(a.updatedAt || '')
+      || a.title.localeCompare(b.title, 'es'));
 }
 
 export function getFloatingTasks(state, { search = '', category = 'all', subcategory, type } = {}) {

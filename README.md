@@ -6,7 +6,8 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
 
 - **Inicio completamente vacío**: sin datos semilla ni ejemplos precargados.
 - **Taxonomía jerárquica Categoría -> Subcategoría -> Tipo** (`features/taxonomy.catalog.js`):
-  - Catálogo base extensible para Autoestudio, Proyectos (Creación), Planeación, Escritura creativa, Escritura académica, Lectura, Salud, Servicios / Trabajos puntuales, Trabajo, Ocio y Personalizado.
+  - Catálogo base extensible para Autoestudio, Proyectos, Planeación, Escritura creativa, Escritura académica, Lectura, Salud, Negocios, Trabajo, Ocio y Personalizado.
+  - Alias automáticos para migrar nombres antiguos (`Proyectos (Creación)` → `Proyectos`, `Servicios / Trabajos puntuales` → `Negocios`, `YouTube Chronopixel` → `YouTube`).
   - Opción `Personalizado` en todos los niveles (con `customLabel` inline) y subcategoría/tipo libres en el momento.
   - Compatibilidad con respaldos/JSON heredados (`category` plano) y rutas compactas tipo `"Planeación > YouTube > SEO"`.
   - `shortLabel` automático legible (ej. `YouTube · SEO`) o provisto manualmente. Catálogo con nombres genéricos.
@@ -14,8 +15,13 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
   - Progreso por **segmentos** (`completados / total`, p. ej. `23/32 capítulos`) o por **pomodoros**; botón `+1` en la tarjeta y edición completa de estado/progreso.
   - Al completar todos los segmentos la tarea se marca completada; también se puede completar manualmente.
   - Las tareas con avance parcial que quedan pendientes pasan a **Flotantes** al día siguiente conservando su progreso.
-  - **Tareas recurrentes diarias** (`↻ Cada día`): al tacharlas no se cierran, pasan automáticamente al día siguiente hasta usar **Finalizar definitivamente** en la tarea. Los hábitos vencidos vuelven a Hoy y no se van a Flotantes.
+  - **Tareas recurrentes diarias** (`↻ Cada día`): al tacharlas no se cierran, pasan automáticamente al día siguiente y **acumulan la ocurrencia** (fecha + minutos) bajo la misma tarea y categoría. **Finalizar definitivamente** las cierra. Los hábitos vencidos vuelven a Hoy y no se van a Flotantes.
   - **Derivación al completar**: al marcar una tarea como completada se ofrece crear una **siguiente tarea** o **subtarea** flotante heredando su taxonomía y energía.
+- **IA por tarea (organizar/reorganizar)**:
+  - Cada tarea tiene en su modal **Organizar con IA**: un botón para copiar un prompt que incluye la tarea actual, sus IDs y subtareas; y otro para pegar o importar un JSON de una sola unidad (`{"task": {... "subtasks": [...]}}`) que actualiza título, notas, taxonomía, energía, segmentos, planificación y crea/actualiza subtareas anidadas.
+  - La actualización por IA conserva fecha, estado, pomodoros realizados, segmentos completados, tiempo registrado e historial; las subtareas existentes se emparejan por ID o título y las no mencionadas se conservan.
+- **Hábitos recurrentes acumulados**:
+  - Cada vez que se tacha un hábito se guarda una entrada con fecha y minutos (`durationMin`) en su historial; Analítica los muestra bajo el **mismo nombre de tarea y categoría** con repeticiones acumuladas y tiempo total (`Horas`), además de sumarlos al KPI de tiempo enfocado y al mapa de constancia.
 - **Proyectos y subtareas tipo Trello**:
   - Cualquier tarea puede dividirse en subtareas en lote (una por línea) desde su modal de edición.
   - En el modal de la tarea madre se pueden renombrar subtareas, reordenarlas por prioridad (`↑`/`↓`) y abrir cualquiera para editarla completa.
@@ -31,13 +37,32 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
   - El botón `+ Nueva tarea` abre un submodal de creación estándar, en lugar de mostrar el formulario de alta al inicio.
 - **Vista Hoy (3 columnas en PC / tabs inferiores en móvil)**:
   - **Tareas Flotantes** con buscador y filtros por categoría en cápsulas, paginación (5 por página), contador de tareas principales activas, lista de completadas plegable y sección aparte en árbol para **subtareas flotantes** agrupadas por tarea madre.
-  - **Plan del Día** con **Pomodoro inteligente** integrado (`5/10/15/25/45m` + custom, pausa, `+5m`/`-5m`, `Fin ~ HH:MM` dinámico y círculos de Pomodoros reales), acción de editar tocando la tarea (modal con cápsulas para fecha/duración/energía/taxonomía), botones de acción grandes y codificados por color, y tareas completadas que se ocultan tras ~2.5s en un cajón "Ver completadas".
+  - **Plan del Día** con **Pomodoro inteligente** integrado (`5/10/15/25/45m` + custom, pausa, `+5m`/`-5m`, `Fin ~ HH:MM` dinámico y círculos de Pomodoros reales), botón **Detener** con confirmación rápida que registra el tiempo parcial como tiempo real, acción de editar tocando la tarea, botón estratégico **Ver completadas (N)** en la cabecera y cajón de completadas.
+  - Al completar una tarea se ofrece **Deshacer** para reabrirla al instante si fue un clic accidental.
   - Las tareas pendientes de días anteriores pasan a Flotantes y se ofrece programarlas hoy; si no caben, se reubican en huecos libres de los próximos días respetando bloques existentes y la Ventana Flexible.
-  - **Notas rápidas fijas** en móvil y escritorio para capturar ideas o transcripciones largas sin saturar la interfaz.
-  - **Análisis y Ritmo** con mini *heatmap* estilo GitHub, barras por categoría/energía y toggle de *Modo Ventana Flexible*.
+  - **Acciones rápidas discretas**: un pequeño botón flotante transparente despliega un menú con **Nueva tarea** y **Nota rápida** para no tapar la lectura.
+  - **Análisis y Ritmo** con mini *heatmap*, barras por categoría/energía y toggle de *Modo Ventana Flexible*.
 - **Calendario interactivo (Semana y Mes)**: clic en cualquier día para ver/editar sus tareas, mover flotantes o alternar *Ventana Flexible*.
-- **Analítica con drill-down**: KPIs, heatmap de 91 días y desglose por Categoría, Subcategoría y Tipo, además de energía (`alta`, `media`, `baja`).
-- **Importación IA / JSON**: vista previa y fusión inteligente por ID/huella semántica (incluyendo la jerarquía) para evitar duplicados. Prompt IA actualizado con `category`, `subcategory`, `type` y `customLabel`.
+- **Analítica rediseñada**:
+  - **Mapa de constancia** por periodos: Semanal (por defecto), Mensual, Trimestral, Semestral y Anual, con navegación **Anterior / Siguiente / Hoy** entre periodos.
+  - Usa el calendario real: el año muestra 365/366 días y 52/53 semanas.
+  - El mapa y las métricas cuentan **tareas marcadas como hechas + hábitos completados + pomodoros completados**; tooltips detallados por día con tiempo real e interrupciones.
+  - **Ritmo de actividad** con barras apiladas Tareas/Hábitos/Pomodoros adaptadas al periodo.
+  - **Hábitos recurrentes** agregados por tarea y categoría con veces completadas y tiempo total acumulado.
+  - **Patrones de productividad** por día de la semana y por franja horaria.
+  - **Distribución por categoría** en donut interactivo, anillos de **Energía** y desglose jerárquico Categoría → Subcategoría → Tipo.
+- **Historial de completadas**:
+  - Vista propia con búsqueda, filtro por categoría y rango de fechas (**Desde/Hasta**), ordenada por fecha de finalización.
+  - Cada resultado abre la tarea en edición para revisarla o reabrirla.
+- **Sincronización e importación JSON**:
+  - Modo **Sincronizar** (por defecto): reemplaza el estado local por el del archivo, añade lo nuevo, actualiza por ID y elimina lo que ya no está en el JSON.
+  - Muestra vista previa y aviso con la lista de tareas/notas locales que se eliminarán antes de confirmar.
+  - Modo **Fusionar sin borrar** conservado para añadir solo lo que falte sin duplicados.
+  - Botón independiente **Agregar tareas desde IA**: flujo solo-aditivo con prompt incluido que añade tareas/notas nuevas sin borrar ni reemplazar nada local; acepta lotes o una sola unidad de tarea con subtareas anidadas.
+  - **Copias automáticas rotativas** locales (últimas 4) con restauración desde el propio modal mediante confirmación.
+- **PWA instalable con icono propio**:
+  - Iconos PNG reales `192` y `512` (`any` y `maskable`), SVG, `apple-touch-icon` 180, favicons 16/32 y `favicon.ico`.
+  - Manifest completo con **shortcuts** para abrir directamente **Nueva tarea** o **Nota rápida**, y metadatos para instalar como app o acceso directo desde Firefox móvil, Chrome/Edge, Android/iOS y escritorios Linux/Windows.
 - **Estética Minimalista-Zen**: paleta cálida, tarjetas con más respiración, micro-animaciones suaves (`150ms–220ms` cubic-bezier), foco accesible, `prefers-reduced-motion` y barra inferior/tabs en móvil sin desbordes.
 - **Impresión estricta en 1 sola hoja Carta (`@media print`)**:
   - **Día (Vertical)** sin tareas flotantes.
@@ -50,15 +75,16 @@ Bullet Journal moderno, **Local-First**, **offline por defecto** y **micromodula
 | Módulo | Responsabilidad |
 | --- | --- |
 | `app.orchestrator.js` | Bus de eventos, vistas, modales, captura/edición/importación y arranque local-first. |
-| `core/` | Reloj, IndexedDB con normalización de respaldos heredados, validación/normalización JSON y fusión sin duplicados. |
-| `features/taxonomy.catalog.js` | Árbol jerárquico, `Personalizado`, rutas compactas, filtros y `shortLabel`. |
+| `core/` | Reloj, IndexedDB con normalización de respaldos heredados, validación/normalización JSON, fusión por huella, sincronización por reemplazo y copias rotativas. |
+| `features/taxonomy.catalog.js` | Árbol jerárquico, alias de nombres antiguos, `Personalizado`, rutas compactas, filtros y `shortLabel`. |
 | `features/tasks.service.js` | CRUD de tareas/lotes/flotantes, segmentos, subtareas, orden, recurrentes, registros de tiempo y borrado en cascada. |
-| `features/analytics.heatmap.js` | Heatmap GitHub, KPIs y desgloses Categoría/Subcategoría/Tipo/Energía. |
+| `features/analytics.heatmap.js` | Mapa de constancia por periodos navegables, tendencia, hábitos acumulados, patrones por día/franja, KPIs y desgloses. |
+| `features/ai.task.service.js` | Prompt contextual por tarea, aplicación de JSON de una tarea con subtareas y conversión de unidad JSON a lote aditivo. |
 | `features/timeblock.planner.js`, `pomodoro.engine.js`, `ram-queue.service.js`, `carryover.planner.js` | Planificación diaria/semanal/mensual, Pomodoro, notas rápidas, hábitos recurrentes y reubicación inteligente de pendientes. |
 | `features/prompt-generator.service.js` | Plantilla JSON para IA con taxonomía jerárquica. |
 | `features/print.export.js` + `ui/views.print-sheets.js` + `ui/print-letter.css` | Plantillas y orientación Carta en 1 hoja. |
-| `ui/` | Vistas (Hoy, Calendario, Analítica, Impresión), selectores en cascada y estilos Minimalista-Zen. |
-| `sw.js`, `manifest.webmanifest` | Caché offline de todos los módulos y metadatos PWA. |
+| `ui/` | Vistas (Hoy, Calendario, Historial, Analítica, Impresión), selectores en cascada y estilos Minimalista-Zen. |
+| `sw.js`, `manifest.webmanifest`, `icons/`, `favicon.ico` | Caché offline de todos los módulos, metadatos PWA e iconos de instalación. |
 
 ## Cómo probar en local
 
@@ -84,16 +110,18 @@ Luego abre `http://localhost:8080` en tu navegador.
 2. Usa **Capturar** para agregar una línea rápida como `09:30 45m Revisar apuntes #Estudio` y prueba los selectores Categoría -> Subcategoría -> Tipo (incluido `Personalizado`).
 3. Edita una tarea y verifica que la jerarquía se conserve o se actualice.
 4. Crea una tarea con `segmentos totales` (ej. 32 capítulos), asígnale 23 completados y pulsa `+1` para avanzar; al llegar a 32 debe completarse.
-5. Comprueba **Flotantes**, **Pomodoro** y **Nota rápida** (vista previa corta, detalle completo y conversión pidiendo título).
+5. Comprueba **Flotantes**, **Pomodoro** (incluido **Detener** con confirmación) y el menú flotante discreto con **Nueva tarea** / **Nota rápida** (vista previa corta, detalle completo y conversión pidiendo título).
 6. Crea subtareas desde la edición de una tarea (una por línea), renuérmbralas, muévelas con `↑`/`↓` y ábrelas desde la tarea madre. En Flotantes deben aparecer en un árbol aparte y no mezcladas con las tareas principales.
 7. Intenta borrar una tarea con subtareas: debe mostrar el árbol completo de la cascada y exigir confirmación explícita; borrar una subtarea debe indicar su padre.
 8. Crea una tarea con `Repetir cada día`, táchala y verifica que salta al día siguiente; usa **Finalizar definitivamente** para cerrarla.
 9. En la edición de una tarea, registra un bloque de tiempo `Desde`–`Hasta` como actividad o interrupción y comprueba el total en la tarjeta y en Analítica.
-10. Al completar una tarea, usa el modal para derivar una **siguiente tarea** o **subtarea** flotante.
+10. Al completar una tarea, usa **Deshacer** para reabrirla o deriva una **siguiente tarea**/**subtarea**; comprueba **Ver completadas (N)** en la cabecera de Plan del Día.
 11. Ve a **Calendario**, toca un día y verifica que primero aparecen sus tareas y que el formulario de alta se abre solo con `+ Nueva tarea`; edita una tarea completada y usa **Reabrir y traer a Hoy**.
-12. Ve a **Analítica** y navega el drill-down Categoría -> Subcategoría -> Tipo.
-13. Importa un respaldo heredado (`category` plano) y uno jerárquico; comprueba la fusión sin duplicados.
-14. Ve a **Imprimir** y verifica que cada plantilla se ajuste a **1 sola hoja tamaño Carta** (Día vertical, Flotantes separada, Semana y Mes horizontales).
+12. Ve a **Analítica**, alterna Semanal/Mensual/Trimestral/Semestral/Anual y navega el donut y el drill-down Categoría → Subcategoría → Tipo.
+13. Prueba **Sincronizar**: con un JSON que no contenga una tarea local debe avisar y eliminarla al confirmar; **Fusionar** debe conservar lo local. Prueba **Agregar tareas desde IA** con un JSON de tareas nuevas: deben sumarse sin borrar las existentes.
+14. Importa un respaldo heredado (`category` plano) y uno jerárquico; comprueba que los alias migran categorías antiguas.
+15. Verifica que el manifest y todos los iconos (`icons/`, `favicon.ico`) cargan y permiten instalar la app o crear acceso directo.
+16. Ve a **Imprimir** y verifica que cada plantilla se ajuste a **1 sola hoja tamaño Carta** (Día vertical, Flotantes separada, Semana y Mes horizontales).
 
 ## Pruebas
 

@@ -1,14 +1,25 @@
-const CACHE_NAME = 'bujo-zen-v5';
+const CACHE_NAME = 'bujo-zen-v7';
 const ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './favicon.ico',
+  './icons/icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon.png',
+  './icons/favicon-32.png',
+  './icons/favicon-16.png',
   './app.orchestrator.js',
   './core/clock.service.js',
   './core/schema.validator.js',
   './core/storage.indexeddb.js',
   './core/sync.merge.js',
+  './core/backup.service.js',
   './features/tasks.service.js',
+  './features/ai.task.service.js',
   './features/taxonomy.catalog.js',
   './features/timeblock.planner.js',
   './features/pomodoro.engine.js',
@@ -22,6 +33,7 @@ const ASSETS = [
   './ui/views.board.js',
   './ui/views.calendar.js',
   './ui/views.analytics.js',
+  './ui/views.history.js',
   './ui/views.print-sheets.js',
   './ui/taxonomy.selectors.js'
 ];

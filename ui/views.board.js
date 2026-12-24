@@ -414,7 +414,12 @@ export function renderBoardView(state, ui) {
               <h2 class="card-title">Plan del Día</h2>
               <div style="font-size:12px;color:var(--ink-muted);text-transform:capitalize;">${esc(formatDateLongEs(activeDate))}</div>
             </div>
-            <button class="btn btn-primary btn-sm" type="button" data-action="open-day-modal" data-date="${esc(activeDate)}">+ Bloque</button>
+            <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px;">
+              ${doneDay.length
+                ? `<button class="btn btn-sm ${ui.showDoneDay ? 'btn-amber' : ''}" type="button" data-action="toggle-done-drawer" data-scope="day" aria-pressed="${Boolean(ui.showDoneDay)}">${ui.showDoneDay ? 'Ocultar' : 'Ver'} completadas (${doneDay.length})</button>`
+                : ''}
+              <button class="btn btn-primary btn-sm" type="button" data-action="open-day-modal" data-date="${esc(activeDate)}">+ Bloque</button>
+            </div>
           </div>
 
           <div class="pomodoro-box">
@@ -430,6 +435,9 @@ export function renderBoardView(state, ui) {
               <button class="btn btn-sm" type="button" data-action="pom-adjust" data-delta="-5">-5m</button>
               <button class="btn btn-sm" type="button" data-action="pom-adjust" data-delta="5">+5m</button>
               <button class="btn btn-sm btn-ghost" type="button" data-action="pom-reset">Reiniciar</button>
+              ${pom.running || pom.remainingSeconds < (Number(pom.modeMinutes) || 25) * 60
+                ? '<button class="btn btn-terra btn-sm" type="button" data-action="pom-stop-ask">Detener</button>'
+                : ''}
             </div>
             <div class="pomodoro-presets">
               ${POMODORO_PRESETS.map((m) => `<button class="btn btn-sm ${pom.modeMinutes === m ? 'btn-amber' : ''}" type="button" data-action="pom-preset" data-min="${m}">${m}m</button>`).join('')}
@@ -455,7 +463,7 @@ export function renderBoardView(state, ui) {
           </label>
           <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">Actividad reciente (Heatmap)</div>
           <div class="heatmap-grid">
-            ${heatmap.map((c) => `<div class="hm-cell lvl-${c.level}" title="${esc(c.iso)}: ${c.value} pts"></div>`).join('')}
+            ${heatmap.map((c) => `<div class="hm-cell lvl-${c.level}" title="${esc(c.title || `${c.iso}: ${c.value} pts`)}"></div>`).join('')}
           </div>
         </div>
 
