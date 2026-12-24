@@ -5,7 +5,13 @@
  * 3) Análisis y Ritmo (mini heatmap, barras por categoría/energía, Ventana Flexible)
  */
 import { formatDateLongEs, addMinutesToHM } from '../core/clock.service.js';
-import { getFloatingTasks, getTasksForDate, getSubtasks } from '../features/tasks.service.js';
+import {
+  getFloatingTasks,
+  getTasksForDate,
+  getSubtasks,
+  splitFloatingTasks,
+  getTaskTimeSummary
+} from '../features/tasks.service.js';
 import { getDaySettings, getWipStatus } from '../features/timeblock.planner.js';
 import { getPomodoroSnapshot, POMODORO_PRESETS } from '../features/pomodoro.engine.js';
 import { buildHeatmapData, buildCategoryBreakdown, buildEnergyBreakdown } from '../features/analytics.heatmap.js';
@@ -31,12 +37,27 @@ function renderTaxonomyBadges(task) {
   ].filter(Boolean).join('');
 }
 
+function formatMinutesShort(mins) {
+  const total = Math.max(0, Math.round(Number(mins) || 0));
+  if (total < 60) return `${total}m`;
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
 function renderProgressBadges(task) {
   const total = Number(task.segmentsTotal) || 0;
   const done = Number(task.segmentsDone) || 0;
+  const timeSummary = getTaskTimeSummary(task);
+  const timeLabel = [
+    timeSummary.focusMinutes ? formatMinutesShort(timeSummary.focusMinutes) : '',
+    timeSummary.interruptionMinutes ? `${formatMinutesShort(timeSummary.interruptionMinutes)} interrup.` : ''
+  ].filter(Boolean).join(' · ');
   return [
     total > 0 ? `<span class="badge badge-accent tabular">${done}/${total} ${esc(task.segmentUnit || 'segmentos')}</span>` : '',
-    (task.pomsDone || 0) > 0 ? `<span class="badge tabular">${task.pomsDone}/${task.pomsPlanned || 1} pom</span>` : ''
+    (task.pomsDone || 0) > 0 ? `<span class="badge tabular">${task.pomsDone}/${task.pomsPlanned || 1} pom</span>` : '',
+    task.recurring ? '<span class="badge badge-amber">↻ Cada día</span>' : '',
+    timeLabel ? `<span class="badge tabular" title="Tiempo real registrado sin Pomodoro">⏱ ${esc(timeLabel)}</span>` : ''
   ].filter(Boolean).join('');
 }
 
@@ -205,6 +226,83 @@ function renderPager(page, totalPages, totalItems) {
   `;
 }
 
+function renderFloatingSubtasksTree(state, subtasks, searchActive) {
+  if (!subtasks.length) return '';
+  const byId = new Map((state.tasks || []).map((t) => [t.id, t]));
+  const groups = new Map();
+  for (const task of subtasks) {
+    let root = task;
+    const seen = new Set();
+    while (root?.parentId && byId.has(root.parentId) && !seen.has(root.id)) {
+      seen.add(root.id);
+      root = byId.get(root.parentId);
+    }
+    let depth = 0;
+    let parentId = task.parentId;
+    const path = new Set([task.id]);
+    while (parentId && byId.has(parentId) && parentId !== root.id && !path.has(parentId)) {
+      depth += 1;
+      path.add(parentId);
+      parentId = byId.get(parentId).parentId;
+    }
+    if (parentId === root.id) depth += 1;
+    const chain = [];
+    let cursor = task;
+    const seenOrder = new Set();
+    while (cursor && cursor.id !== root.id && byId.has(cursor.id) && !seenOrder.has(cursor.id)) {
+      seenOrder.add(cursor.id);
+      chain.unshift(Number(cursor.order) || 0);
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : null;
+    }
+    const rootId = root?.id || task.id;
+    if (!groups.has(rootId)) groups.set(rootId, { root: root || task, items: [] });
+    groups.get(rootId).items.push({ task, depth: Math.max(1, Math.min(depth, 4)), chain });
+  }
+  for (const { items } of groups.values()) {
+    items.sort((a, b) => {
+      for (let i = 0; i < Math.min(a.chain.length, b.chain.length); i++) {
+        if (a.chain[i] !== b.chain[i]) return a.chain[i] - b.chain[i];
+      }
+      return a.chain.length - b.chain.length || (a.task.createdAt || '').localeCompare(b.task.createdAt || '');
+    });
+  }
+
+  const moveIcon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>';
+  const trashIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>';
+
+  const groupsHtml = Array.from(groups.values()).map(({ root, items }) => `
+    <details class="subtask-tree-group" ${searchActive ? 'open' : ''}>
+      <summary>
+        <span class="subtask-tree-root">${esc(root.title)}</span>
+        <span class="badge tabular">${items.length}</span>
+      </summary>
+      <div class="subtask-tree-list">
+        ${items.map(({ task, depth }) => `
+          <div class="subtask-tree-row depth-${depth}">
+            <button class="subtask-tree-open" type="button" data-action="edit-task" data-id="${esc(task.id)}" aria-label="Editar subtarea ${esc(task.title)}">
+              <span class="subtask-tree-branch" aria-hidden="true">↳</span>
+              <span class="subtask-tree-title">${esc(task.title)}</span>
+              <span class="subtask-tree-meta tabular">${task.durationMin}m</span>
+            </button>
+            <div class="task-actions">
+              <button class="icon-btn icon-btn-accent" type="button" data-action="move-to-today" data-id="${esc(task.id)}" title="Mover a Hoy" aria-label="Mover subtarea ${esc(task.title)} a Hoy">${moveIcon}</button>
+              <button class="icon-btn icon-btn-terra" type="button" data-action="delete-task" data-id="${esc(task.id)}" title="Eliminar subtarea" aria-label="Eliminar subtarea ${esc(task.title)}">${trashIcon}</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </details>`).join('');
+
+  return `
+    <div class="floating-subtasks-section">
+      <div class="floating-subtasks-head">
+        <h3 class="card-title">Subtareas flotantes</h3>
+        <span class="badge tabular">${subtasks.length}</span>
+      </div>
+      <p class="subtasks-hint">Agrupadas por tarea principal. Ábrelas para editarlas, moverlas a Hoy o eliminarlas.</p>
+      ${groupsHtml}
+    </div>`;
+}
+
 export function renderBoardView(state, ui) {
   const activeDate = ui.activeDate;
   const mobileTab = ui.mobileBoardTab || 'plan';
@@ -212,13 +310,14 @@ export function renderBoardView(state, ui) {
   const wip = getWipStatus(state);
 
   const allFloatingBase = getFloatingTasks(state, { category: 'all' });
+  const { root: floatingRootAllBase, subtasks: floatingSubtaskAllBase } = splitFloatingTasks(state, allFloatingBase);
+  const floatingBase = floatingRootAllBase.filter((t) => t.status !== 'done');
+  const floatingSubtaskBase = floatingSubtaskAllBase.filter((t) => t.status !== 'done');
   const categoryCounts = new Map();
-  for (const t of allFloatingBase) {
-    if (t.status === 'done') continue;
+  for (const t of floatingBase) {
     const label = resolveTaxonomy(t).categoryLabel;
     categoryCounts.set(label, (categoryCounts.get(label) || 0) + 1);
   }
-  const floatingBase = allFloatingBase.filter((t) => t.status !== 'done');
   let activeCategory = ui.floatingCategory || 'all';
   if (activeCategory !== 'all' && !categoryCounts.has(activeCategory)) activeCategory = 'all';
   ui.floatingCategory = activeCategory;
@@ -227,7 +326,9 @@ export function renderBoardView(state, ui) {
     search: ui.floatingSearch || '',
     category: activeCategory
   });
-  const { active: activeFloatingRaw, doneHidden: doneFloating } = partitionDone(allFloating, ui, now);
+  const { root: floatingRootFiltered, subtasks: floatingSubtaskFiltered } = splitFloatingTasks(state, allFloating);
+  const { active: activeFloatingRaw, doneHidden: doneFloating } = partitionDone(floatingRootFiltered, ui, now);
+  const floatingSubtasks = floatingSubtaskFiltered.filter((t) => t.status !== 'done');
   const sortedFloating = [...activeFloatingRaw].sort((a, b) => {
     const catA = resolveTaxonomy(a).categoryLabel;
     const catB = resolveTaxonomy(b).categoryLabel;
@@ -251,7 +352,7 @@ export function renderBoardView(state, ui) {
       return `${groupHead}${renderTaskCard(t, 'floating', state)}`;
     }).join('');
   } else if (floatingBase.length === 0) {
-    floatingHtml = `<div class="empty-state">Sin tareas flotantes. Usa "Capturar" para agregar tareas o lotes.</div>`;
+    floatingHtml = `<div class="empty-state">${floatingSubtasks.length ? 'Sin tareas principales flotantes. Revisa las subtareas agrupadas abajo.' : 'Sin tareas flotantes. Usa "Capturar" para agregar tareas o lotes.'}</div>`;
   } else {
     floatingHtml = `<div class="empty-state">Sin resultados para este filtro.</div>`;
   }
@@ -290,7 +391,7 @@ export function renderBoardView(state, ui) {
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Tareas Flotantes</h2>
-            <span class="badge ${wip.over ? 'badge-terra' : 'badge-amber'} tabular">WIP ${wip.count}/${wip.limit}</span>
+            <span class="badge ${wip.over ? 'badge-terra' : 'badge-amber'} tabular" title="Tareas principales flotantes activas">Activas ${wip.count}/${wip.limit}</span>
           </div>
           <div class="floating-filters">
             <input id="floating-search" class="input" type="search" placeholder="Buscar flotante..." aria-label="Buscar tareas flotantes" value="${esc(ui.floatingSearch || '')}" />
@@ -301,6 +402,7 @@ export function renderBoardView(state, ui) {
           <div class="task-list">${floatingHtml}</div>
           ${renderPager(page, totalPages, totalItems)}
           ${renderDoneDrawer(doneFloating, 'floating', Boolean(ui.showDoneFloating), 'floating', state)}
+          ${renderFloatingSubtasksTree(state, floatingSubtasks, Boolean(ui.floatingSearch))}
         </div>
       </div>
 

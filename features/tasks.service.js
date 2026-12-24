@@ -3,6 +3,7 @@
  * integrado con la taxonomía jerárquica Categoría -> Subcategoría -> Tipo.
  */
 import { makeId, normalizeTask } from '../core/schema.validator.js';
+import { addDaysISO, getTodayISO } from '../core/clock.service.js';
 import {
   getCategoryNames,
   resolveTaxonomy,
@@ -130,15 +131,70 @@ export function updateTask(state, taskId, patch) {
 export function toggleTaskDone(state, taskId) {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) return state;
+  if (task.recurring) {
+    // Hábito diario: al tacharlo se reprograma para el día siguiente en vez de cerrarse.
+    if (task.status === 'done') {
+      return updateTask(state, taskId, { status: 'pending', date: getTodayISO() });
+    }
+    const baseDate = task.date || getTodayISO();
+    return updateTask(state, taskId, { status: 'pending', date: addDaysISO(baseDate, 1) });
+  }
   const nextStatus = task.status === 'done' ? 'pending' : 'done';
   return updateTask(state, taskId, { status: nextStatus });
 }
 
-export function deleteTask(state, taskId) {
+export function finishRecurringTask(state, taskId, dateISO = getTodayISO()) {
+  return updateTask(state, taskId, {
+    recurring: false,
+    status: 'done',
+    date: dateISO || getTodayISO()
+  });
+}
+
+export function getTaskTimeSummary(task) {
+  const entries = Array.isArray(task?.timeLogs) ? task.timeLogs : [];
+  let focusMinutes = 0;
+  let interruptionMinutes = 0;
+  for (const entry of entries) {
+    const mins = Number(entry.minutes) || 0;
+    if (entry.kind === 'interruption') interruptionMinutes += mins;
+    else focusMinutes += mins;
+  }
   return {
-    ...state,
-    tasks: state.tasks.filter((t) => t.id !== taskId)
+    entries,
+    focusMinutes,
+    interruptionMinutes,
+    totalMinutes: focusMinutes + interruptionMinutes
   };
+}
+
+export function getDescendantIds(state, taskId) {
+  const descendants = [];
+  const seen = new Set([taskId]);
+  const queue = [taskId];
+  while (queue.length) {
+    const current = queue.shift();
+    for (const t of state.tasks || []) {
+      if (t.parentId === current && !seen.has(t.id)) {
+        seen.add(t.id);
+        descendants.push(t.id);
+        queue.push(t.id);
+      }
+    }
+  }
+  return descendants;
+}
+
+export function deleteTask(state, taskId) {
+  const removeIds = new Set([taskId, ...getDescendantIds(state, taskId)]);
+  const nextState = {
+    ...state,
+    tasks: (state.tasks || []).filter((t) => !removeIds.has(t.id))
+  };
+  if (state.pomodoro?.taskId && removeIds.has(state.pomodoro.taskId)) {
+    nextState.pomodoro = { ...state.pomodoro, taskId: null };
+  }
+  return nextState;
 }
 
 export function moveTaskToDate(state, taskId, date, startTime = '') {
@@ -177,6 +233,9 @@ export function createDerivedTask(state, sourceTaskId, input = {}) {
   if (!source) return { state, task: null };
   const title = String(input.title || '').trim();
   if (!title) return { state, task: null };
+  const relation = input.relation === 'subtask' ? 'subtask' : 'next';
+  const siblings = getSubtasks(state, source.id);
+  const nextOrder = siblings.reduce((max, t) => Math.max(max, Number(t.order) || 0), -1) + 1;
   const task = normalizeTask({
     title,
     date: input.date ?? null,
@@ -189,7 +248,8 @@ export function createDerivedTask(state, sourceTaskId, input = {}) {
     energy: input.energy || source.energy || 'media',
     notes: input.notes || '',
     parentId: source.id,
-    relation: input.relation === 'subtask' ? 'subtask' : 'next',
+    relation,
+    order: input.order ?? (relation === 'subtask' ? nextOrder : 0),
     segmentsTotal: input.segmentsTotal || 0,
     segmentsDone: input.segmentsDone || 0,
     segmentUnit: input.segmentUnit || ''
@@ -202,7 +262,30 @@ export function createDerivedTask(state, sourceTaskId, input = {}) {
 }
 
 export function getSubtasks(state, parentId) {
-  return (state.tasks || []).filter((t) => t.parentId === parentId && t.relation === 'subtask');
+  return (state.tasks || [])
+    .filter((t) => t.parentId === parentId && t.relation === 'subtask')
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+}
+
+export function moveSubtask(state, taskId, direction) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task || !task.parentId) return state;
+  const siblings = getSubtasks(state, task.parentId);
+  const index = siblings.findIndex((t) => t.id === taskId);
+  const target = index + (Number(direction) < 0 ? -1 : 1);
+  if (index < 0 || target < 0 || target >= siblings.length) return state;
+  const reordered = [...siblings];
+  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+  const orderById = new Map(reordered.map((t, i) => [t.id, i]));
+  const now = new Date().toISOString();
+  return {
+    ...state,
+    tasks: (state.tasks || []).map((t) => (
+      orderById.has(t.id)
+        ? { ...t, order: orderById.get(t.id), updatedAt: now }
+        : t
+    ))
+  };
 }
 
 export function getSubtaskSummary(state, parentId) {
@@ -246,6 +329,17 @@ export function getFloatingTasks(state, { search = '', category = 'all', subcate
     if (t.date !== null) return false;
     return matchesTaxonomy(t, { search, category, subcategory, type });
   });
+}
+
+export function splitFloatingTasks(state, tasks) {
+  const ids = new Set((state.tasks || []).map((t) => t.id));
+  const root = [];
+  const subtasks = [];
+  for (const task of tasks || []) {
+    if (task.parentId && ids.has(task.parentId)) subtasks.push(task);
+    else root.push(task);
+  }
+  return { root, subtasks };
 }
 
 export function getTasksForDate(state, dateISO) {

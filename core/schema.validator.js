@@ -33,6 +33,27 @@ export function normalizeTime(val) {
   return '';
 }
 
+export function normalizeTimeLog(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const startTime = normalizeTime(raw.startTime || raw.start || raw.desde);
+  const endTime = normalizeTime(raw.endTime || raw.end || raw.hasta);
+  if (!startTime || !endTime) return null;
+  const [sh, sm] = startTime.split(':').map(Number);
+  const [eh, em] = endTime.split(':').map(Number);
+  const minutes = (eh * 60 + em) - (sh * 60 + sm);
+  if (minutes <= 0) return null;
+  const kindRaw = String(raw.kind || raw.tipo || '').toLowerCase().trim();
+  const isInterruption = kindRaw === 'interruption' || kindRaw === 'interrupcion' || Boolean(raw.interruption);
+  return {
+    id: String(raw.id || makeId('log')),
+    startTime,
+    endTime,
+    minutes,
+    note: String(raw.note || raw.nota || '').trim().slice(0, 200),
+    kind: isInterruption ? 'interruption' : 'activity'
+  };
+}
+
 export function normalizeTask(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const title = String(raw.title || raw.titulo || '').trim();
@@ -58,6 +79,10 @@ export function normalizeTask(raw) {
   const parentId = parentIdRaw ? String(parentIdRaw) : null;
   const relationRaw = String(raw.relation || raw.relacion || '').toLowerCase().trim();
   const relation = relationRaw === 'subtask' || relationRaw === 'next' ? relationRaw : null;
+  const order = Math.max(0, Math.floor(Number(raw.order ?? raw.orden ?? 0) || 0));
+  const recurring = Boolean(raw.recurring ?? raw.repite ?? raw.recurrente ?? false);
+  const rawLogs = Array.isArray(raw.timeLogs) ? raw.timeLogs : (Array.isArray(raw.registrosTiempo) ? raw.registrosTiempo : []);
+  const timeLogs = rawLogs.map(normalizeTimeLog).filter(Boolean);
 
   return {
     id: String(raw.id || makeId('t')),
@@ -80,6 +105,9 @@ export function normalizeTask(raw) {
     segmentUnit,
     parentId,
     relation,
+    order,
+    recurring,
+    timeLogs,
     notes: String(raw.notes || raw.notas || '').trim(),
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString()

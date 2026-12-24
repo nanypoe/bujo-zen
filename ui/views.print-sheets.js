@@ -6,7 +6,7 @@
  * - Mes (Horizontal)
  */
 import { formatDateLongEs, formatDateShortEs } from '../core/clock.service.js';
-import { getTasksForDate, getFloatingTasks } from '../features/tasks.service.js';
+import { getTasksForDate, getFloatingTasks, splitFloatingTasks } from '../features/tasks.service.js';
 import { getWeekDates, getMonthGrid, buildDaySummary } from '../features/timeblock.planner.js';
 
 function esc(str) {
@@ -109,11 +109,27 @@ export function renderDailySheet(state, dateISO) {
 }
 
 export function renderFloatingSheet(state, orientation = 'portrait') {
-  const floating = getFloatingTasks(state, {});
-  const rows = floating.map((t) => `
+  const floatingAll = getFloatingTasks(state, {});
+  const { root } = splitFloatingTasks(state, floatingAll);
+  const ordered = [];
+  const visited = new Set();
+  const addBranch = (task, depth) => {
+    if (!task || visited.has(task.id)) return;
+    visited.add(task.id);
+    ordered.push({ task, depth });
+    for (const child of floatingAll) {
+      if (child.parentId === task.id) addBranch(child, depth + 1);
+    }
+  };
+  for (const t of root) addBranch(t, 0);
+  for (const t of floatingAll) {
+    if (!visited.has(t.id)) ordered.push({ task: t, depth: 1 });
+  }
+  const floating = ordered.map((entry) => entry.task);
+  const rows = ordered.map(({ task: t, depth }) => `
     <tr>
       <td style="width:28px;text-align:center;"><span class="print-check"></span></td>
-      <td>${esc(t.title)}</td>
+      <td>${depth ? `${'&nbsp;&nbsp;'.repeat(depth)}↳ ` : ''}${esc(t.title)}</td>
       <td style="width:100px;">${esc(t.category)}</td>
       <td style="width:70px;">${t.durationMin}m</td>
       <td style="width:70px;">${esc(t.energy)}</td>
@@ -132,7 +148,7 @@ export function renderFloatingSheet(state, orientation = 'portrait') {
     <div class="sheet">
       <div class="sheet-header">
         <div>
-          <h1 class="sheet-title">Bujo Zen — Tareas Flotantes (Backlog)</h1>
+          <h1 class="sheet-title">Bujo Zen — Tareas Flotantes</h1>
           <div class="sheet-sub">Listado separado para organizar a mano</div>
         </div>
         <div class="sheet-sub">Carta ${orientation === 'landscape' ? 'Horizontal' : 'Vertical'} · Total: ${floating.length}</div>

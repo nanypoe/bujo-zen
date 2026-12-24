@@ -36,7 +36,18 @@ function isPending(task) {
 }
 
 export function isOverduePending(task, todayISO) {
-  return Boolean(task && task.date && task.date < todayISO && isPending(task));
+  return Boolean(task && task.date && task.date < todayISO && !task.recurring && isPending(task));
+}
+
+export function rollRecurringTasks(state, todayISO) {
+  let changed = false;
+  const now = new Date().toISOString();
+  const tasks = (state?.tasks || []).map((t) => {
+    if (!t.recurring || !t.date || t.date >= todayISO) return t;
+    changed = true;
+    return { ...t, date: todayISO, status: 'pending', updatedAt: now };
+  });
+  return changed ? { ...state, tasks } : state;
 }
 
 export function findOverdueTasks(state, todayISO) {

@@ -66,7 +66,7 @@ export function renderAnalyticsView(state, ui = {}) {
       <div class="card">
         <div class="card-title">Tiempo Enfocado</div>
         <div class="kpi-value tabular">${Math.round((kpi.minutesDone / 60) * 10) / 10}h</div>
-        <div class="kpi-sub">${kpi.minutesDone} minutos completados</div>
+        <div class="kpi-sub">${kpi.minutesDone} min (tareas + tiempo real)</div>
       </div>
       <div class="card">
         <div class="card-title">Flotantes Activas</div>

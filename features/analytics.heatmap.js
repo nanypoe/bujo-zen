@@ -14,7 +14,10 @@ export function buildHeatmapData(state, days = 91) {
 
   for (const t of state.tasks || []) {
     if (!t.date) continue;
-    const score = (t.status === 'done' ? 2 : 0) + (t.pomsDone || 0);
+    const manualFocus = (t.timeLogs || [])
+      .filter((log) => log.kind !== 'interruption')
+      .reduce((sum, log) => sum + (Number(log.minutes) || 0), 0);
+    const score = (t.status === 'done' ? 2 : 0) + (t.pomsDone || 0) + Math.floor(manualFocus / 25);
     if (score > 0) {
       counts.set(t.date, (counts.get(t.date) || 0) + score);
     }
@@ -130,12 +133,16 @@ export function computeKpis(state) {
   const done = tasks.filter((t) => t.status === 'done').length;
   const floating = tasks.filter((t) => t.date === null && t.status !== 'done').length;
   const pomsDone = tasks.reduce((acc, t) => acc + (t.pomsDone || 0), 0);
-  const minutesDone = tasks.filter((t) => t.status === 'done').reduce((acc, t) => acc + (t.durationMin || 0), 0);
+  const manualMinutes = tasks.reduce((acc, t) => acc + (t.timeLogs || [])
+    .filter((log) => log.kind !== 'interruption')
+    .reduce((sum, log) => sum + (Number(log.minutes) || 0), 0), 0);
+  const minutesDone = tasks.filter((t) => t.status === 'done').reduce((acc, t) => acc + (t.durationMin || 0), 0) + manualMinutes;
   return {
     total,
     done,
     floating,
     pomsDone,
+    manualMinutes,
     minutesDone,
     completionRate: total ? Math.round((done / total) * 100) : 0
   };

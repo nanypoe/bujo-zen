@@ -1,5 +1,5 @@
 /**
- * Planificador día / semana / mes + click-to-schedule + WIP suave + Ventana Flexible.
+ * Planificador día / semana / mes + click-to-schedule + límite suave de activas + Ventana Flexible.
  */
 import { addDaysISO, getWeekStartISO, parseISODate, getTodayISO } from '../core/clock.service.js';
 import { getTasksForDate } from './tasks.service.js';
@@ -30,7 +30,7 @@ export function toggleFlexibleWindow(state, dateISO) {
 
 export function getWipStatus(state) {
   const limit = state.preferences?.wipLimit || 5;
-  const floatingPending = (state.tasks || []).filter((t) => t.date === null && t.status !== 'done').length;
+  const floatingPending = (state.tasks || []).filter((t) => t.date === null && t.status !== 'done' && !t.parentId).length;
   return {
     count: floatingPending,
     limit,

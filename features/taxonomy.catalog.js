@@ -23,7 +23,7 @@ export const TAXONOMY_CATALOG = [
       leaf('Narrativa'),
       leaf('Dibujo'),
       leaf('Matemáticas'),
-      leaf('Temas random')
+      leaf('Otros temas')
     ])
   },
   {
@@ -40,8 +40,8 @@ export const TAXONOMY_CATALOG = [
     name: 'Planeación',
     subcategories: withDefaults([
       leaf('Docencia', ['Diseño Gráfico', 'TICs', 'Programación', 'Ofimática', 'Medicina']),
-      leaf('Blogs', ['NanyPoe', 'OfimáticaAbierta', 'DiseñoGráficoTEC', 'ProgramaciónTEC', 'ChronopixelBlog']),
-      leaf('YouTube Chronopixel', [
+      leaf('Blogs', ['Blog personal', 'Blog técnico', 'Blog de diseño', 'Blog de programación', 'Blog de divulgación']),
+      leaf('YouTube', [
         'Ideación',
         'Guion',
         'Locución',
