@@ -24,6 +24,9 @@ Devuélveme EXCLUSIVAMENTE un objeto JSON válido (sin markdown extra) con este 
       "customLabel": null,
       "energy": "alta",
       "pomsPlanned": 2,
+      "segmentsTotal": 32,
+      "segmentsDone": 0,
+      "segmentUnit": "capítulos",
       "status": "pending",
       "retroactive": false,
       "notes": ""
@@ -53,6 +56,7 @@ Reglas:
 - "date" usa formato YYYY-MM-DD (o null para flotantes).
 - "startTime" usa formato 24h HH:MM.
 - "energy" solo puede ser: "alta", "media" o "baja".
+- "segmentsTotal", "segmentsDone" y "segmentUnit" son opcionales para tareas extensibles por segmentos (ej. 23 de 32 capítulos); usa 0 y "" si no aplica.
 - Respeta bloques realistas y evita solapamientos.
 
 Aquí tienes lo que quiero planificar:

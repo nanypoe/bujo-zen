@@ -50,6 +50,14 @@ export function normalizeTask(raw) {
   const shortLabel = (providedShortLabel || buildShortLabel({ ...taxonomy, title })).slice(0, 24);
   const pomsPlanned = Math.max(1, Math.min(12, Number(raw.pomsPlanned || raw.pomodorosEstimados || Math.ceil(durationMin / 25)) || 1));
   const pomsDone = Math.max(0, Math.min(20, Number(raw.pomsDone || raw.pomodorosReales || 0) || 0));
+  const segmentsTotal = Math.max(0, Math.min(999, Math.floor(Number(raw.segmentsTotal ?? raw.totalSegments ?? raw.segmentosTotales ?? 0) || 0)));
+  const rawSegmentsDone = Math.max(0, Math.floor(Number(raw.segmentsDone ?? raw.completedSegments ?? raw.segmentosCompletados ?? 0) || 0));
+  const segmentsDone = segmentsTotal > 0 ? Math.min(segmentsTotal, rawSegmentsDone) : 0;
+  const segmentUnit = String(raw.segmentUnit ?? raw.unit ?? raw.unidadSegmento ?? '').trim().slice(0, 24);
+  const parentIdRaw = raw.parentId ?? raw.parentTaskId ?? null;
+  const parentId = parentIdRaw ? String(parentIdRaw) : null;
+  const relationRaw = String(raw.relation || raw.relacion || '').toLowerCase().trim();
+  const relation = relationRaw === 'subtask' || relationRaw === 'next' ? relationRaw : null;
 
   return {
     id: String(raw.id || makeId('t')),
@@ -67,6 +75,11 @@ export function normalizeTask(raw) {
     retroactive: Boolean(raw.retroactive || raw.retroactiva || false),
     pomsPlanned,
     pomsDone,
+    segmentsTotal,
+    segmentsDone,
+    segmentUnit,
+    parentId,
+    relation,
     notes: String(raw.notes || raw.notas || '').trim(),
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString()

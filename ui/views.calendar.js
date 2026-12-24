@@ -77,7 +77,7 @@ export function renderCalendarView(state, ui) {
           <button class="btn btn-sm btn-amber" type="button" data-action="open-ai-prompt">Prompt IA</button>
         </div>
       </div>
-      <div style="font-size:12px;color:var(--ink-muted);margin-bottom:10px;">Haz clic en cualquier día para programar bloques, mover flotantes, registrar retroactivas o alternar Ventana Flexible.</div>
+      <div style="font-size:12px;color:var(--ink-muted);margin-bottom:10px;">Toca un día para ver sus tareas. Dentro del día, toca una tarea para editarla o pulsa "+ Nueva tarea" para agregar una.</div>
       ${gridHtml}
     </div>
   `;

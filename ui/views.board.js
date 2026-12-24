@@ -5,7 +5,7 @@
  * 3) Análisis y Ritmo (mini heatmap, barras por categoría/energía, Ventana Flexible)
  */
 import { formatDateLongEs, addMinutesToHM } from '../core/clock.service.js';
-import { getFloatingTasks, getTasksForDate } from '../features/tasks.service.js';
+import { getFloatingTasks, getTasksForDate, getSubtasks } from '../features/tasks.service.js';
 import { getDaySettings, getWipStatus } from '../features/timeblock.planner.js';
 import { getPomodoroSnapshot, POMODORO_PRESETS } from '../features/pomodoro.engine.js';
 import { buildHeatmapData, buildCategoryBreakdown, buildEnergyBreakdown } from '../features/analytics.heatmap.js';
@@ -31,6 +31,58 @@ function renderTaxonomyBadges(task) {
   ].filter(Boolean).join('');
 }
 
+function renderProgressBadges(task) {
+  const total = Number(task.segmentsTotal) || 0;
+  const done = Number(task.segmentsDone) || 0;
+  return [
+    total > 0 ? `<span class="badge badge-accent tabular">${done}/${total} ${esc(task.segmentUnit || 'segmentos')}</span>` : '',
+    (task.pomsDone || 0) > 0 ? `<span class="badge tabular">${task.pomsDone}/${task.pomsPlanned || 1} pom</span>` : ''
+  ].filter(Boolean).join('');
+}
+
+function renderTaskRelations(task, parent, subtasks) {
+  const parts = [];
+  if (parent) {
+    const prefix = task.relation === 'next' ? 'Siguiente de' : 'Subtarea de';
+    parts.push(`<span class="badge badge-sub task-parent-badge" title="${esc(parent.title)}">${prefix} ${esc(parent.title)}</span>`);
+  }
+  if (subtasks.length) {
+    const done = subtasks.filter((t) => t.status === 'done').length;
+    parts.push(`<span class="badge badge-amber tabular">${done}/${subtasks.length} subtareas</span>`);
+  }
+  return parts.join('');
+}
+
+function renderProgressBar(done, total, ariaLabel) {
+  const safeTotal = Number(total) || 0;
+  if (safeTotal <= 0) return '';
+  const safeDone = Math.max(0, Math.min(safeTotal, Number(done) || 0));
+  const pct = Math.round((safeDone / safeTotal) * 100);
+  return `<span class="task-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${safeTotal}" aria-valuenow="${safeDone}" aria-label="${esc(ariaLabel)}"><span class="task-progress-fill" style="width:${pct}%"></span></span>`;
+}
+
+function renderSegmentProgress(task) {
+  const total = Number(task.segmentsTotal) || 0;
+  if (total <= 0) return '';
+  const done = Number(task.segmentsDone) || 0;
+  const unit = task.segmentUnit || 'segmentos';
+  return renderProgressBar(done, total, `Progreso: ${done} de ${total} ${unit}`);
+}
+
+function renderSubtaskProgress(subtasks) {
+  if (!subtasks.length) return '';
+  const done = subtasks.filter((t) => t.status === 'done').length;
+  return renderProgressBar(done, subtasks.length, `Subtareas: ${done} de ${subtasks.length}`);
+}
+
+function renderSegmentPlus(task) {
+  const total = Number(task.segmentsTotal) || 0;
+  if (total <= 0 || task.status === 'done') return '';
+  const done = Number(task.segmentsDone) || 0;
+  const unit = task.segmentUnit || 'segmentos';
+  return `<button class="icon-btn icon-btn-accent segment-btn" type="button" data-action="task-segment-plus" data-id="${esc(task.id)}" title="Sumar 1 ${esc(unit)}" aria-label="Sumar 1 ${esc(unit)} a ${esc(task.title)} (${done}/${total})">+1</button>`;
+}
+
 function renderPomDots(task) {
   const count = Math.max(task.pomsPlanned || 1, task.pomsDone || 0, 3);
   let dots = '';
@@ -41,22 +93,30 @@ function renderPomDots(task) {
   return `<span class="pom-dots">${dots}</span>`;
 }
 
-function renderTaskCard(task, variant) {
+function renderTaskCard(task, variant, state) {
   const isDone = task.status === 'done';
   const checkLabel = isDone ? 'Marcar como pendiente' : 'Marcar como completada';
   const checkIcon = isDone
     ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
     : '';
+  const parent = task.parentId ? (state?.tasks || []).find((t) => t.id === task.parentId) : null;
+  const subtasks = state ? getSubtasks(state, task.id) : [];
+  const progressBar = renderSegmentProgress(task) || renderSubtaskProgress(subtasks);
+  const relationBadges = renderTaskRelations(task, parent, subtasks);
+  const segmentPlus = renderSegmentPlus(task);
 
   let meta = '';
   let actions = '';
   if (variant === 'floating') {
     meta = `
       ${renderTaxonomyBadges(task)}
+      ${renderProgressBadges(task)}
+      ${relationBadges}
       <span>${task.durationMin}m</span>
       <span>Energía: ${esc(task.energy)}</span>
     `;
     actions = `
+      ${segmentPlus}
       <button class="icon-btn icon-btn-accent" type="button" data-action="move-to-today" data-id="${esc(task.id)}" title="Mover a Hoy" aria-label="Mover ${esc(task.title)} a Hoy">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
       </button>
@@ -69,10 +129,13 @@ function renderTaskCard(task, variant) {
     meta = `
       ${task.startTime ? `<span class="badge badge-accent tabular">${esc(task.startTime)}–${esc(end)}</span>` : '<span class="badge">Sin hora</span>'}
       <span>${task.durationMin}m</span>
+      ${renderProgressBadges(task)}
+      ${relationBadges}
       ${renderTaxonomyBadges(task)}
       ${task.retroactive ? '<span class="badge badge-amber">Retroactiva</span>' : ''}
     `;
     actions = `
+      ${segmentPlus}
       ${renderPomDots(task)}
       <button class="icon-btn icon-btn-accent" type="button" data-action="bind-pom" data-id="${esc(task.id)}" title="Enfocar en Pomodoro" aria-label="Enfocar ${esc(task.title)} en Pomodoro">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14.5 14.5"/><line x1="9" y1="2" x2="15" y2="2"/></svg>
@@ -94,6 +157,7 @@ function renderTaskCard(task, variant) {
       <button class="task-content" type="button" data-action="edit-task" data-id="${esc(task.id)}" aria-label="Editar tarea ${esc(task.title)}">
         <span class="task-title">${esc(task.title)}</span>
         <span class="task-meta">${meta}</span>
+        ${progressBar}
       </button>
       <div class="task-actions">${actions}</div>
     </div>
@@ -115,7 +179,7 @@ function partitionDone(tasks, ui, now) {
   return { active, doneHidden };
 }
 
-function renderDoneDrawer(doneTasks, scope, open, variant) {
+function renderDoneDrawer(doneTasks, scope, open, variant, state) {
   if (!doneTasks.length) return '';
   return `
     <div class="done-drawer">
@@ -123,7 +187,7 @@ function renderDoneDrawer(doneTasks, scope, open, variant) {
         <span>${open ? 'Ocultar' : 'Ver'} completadas</span>
         <span class="badge tabular">${doneTasks.length}</span>
       </button>
-      ${open ? `<div class="task-list done-list">${doneTasks.map((t) => renderTaskCard(t, variant)).join('')}</div>` : ''}
+      ${open ? `<div class="task-list done-list">${doneTasks.map((t) => renderTaskCard(t, variant, state)).join('')}</div>` : ''}
     </div>
   `;
 }
@@ -184,7 +248,7 @@ export function renderBoardView(state, ui) {
         ? `<div class="task-group-label">${esc(label)}</div>`
         : '';
       lastCategory = label;
-      return `${groupHead}${renderTaskCard(t, 'floating')}`;
+      return `${groupHead}${renderTaskCard(t, 'floating', state)}`;
     }).join('');
   } else if (floatingBase.length === 0) {
     floatingHtml = `<div class="empty-state">Sin tareas flotantes. Usa "Capturar" para agregar tareas o lotes.</div>`;
@@ -204,7 +268,7 @@ export function renderBoardView(state, ui) {
   const maxCat = Math.max(1, ...catStats.map((c) => c.total));
 
   const dayTasksHtml = activeDay.length
-    ? activeDay.map((t) => renderTaskCard(t, 'day')).join('')
+    ? activeDay.map((t) => renderTaskCard(t, 'day', state)).join('')
     : `<div class="empty-state">${doneDay.length ? 'Sin tareas pendientes para hoy.' : 'No hay bloques programados para hoy. Agrega uno arriba o mueve una tarea flotante.'}</div>`;
 
   const categoryChips = [
@@ -236,7 +300,7 @@ export function renderBoardView(state, ui) {
           </div>
           <div class="task-list">${floatingHtml}</div>
           ${renderPager(page, totalPages, totalItems)}
-          ${renderDoneDrawer(doneFloating, 'floating', Boolean(ui.showDoneFloating), 'floating')}
+          ${renderDoneDrawer(doneFloating, 'floating', Boolean(ui.showDoneFloating), 'floating', state)}
         </div>
       </div>
 
@@ -272,7 +336,7 @@ export function renderBoardView(state, ui) {
           </div>
 
           <div class="task-list">${dayTasksHtml}</div>
-          ${renderDoneDrawer(doneDay, 'day', Boolean(ui.showDoneDay), 'day')}
+          ${renderDoneDrawer(doneDay, 'day', Boolean(ui.showDoneDay), 'day', state)}
         </div>
       </div>
 

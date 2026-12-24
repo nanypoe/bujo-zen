@@ -23,14 +23,18 @@ import { mergePayloads } from './core/sync.merge.js';
 import {
   createTask,
   createBatchTasks,
+  createDerivedTask,
   toggleTaskDone,
   deleteTask,
   moveTaskToDate,
   incrementPomodoroDone,
+  incrementTaskSegment,
   updateTask,
   getCategories,
   getTasksForDate,
-  getFloatingTasks
+  getFloatingTasks,
+  getSubtasks,
+  createSubtaskBatch
 } from './features/tasks.service.js';
 import { toggleFlexibleWindow, getDaySettings } from './features/timeblock.planner.js';
 import {
@@ -85,6 +89,7 @@ let state = null;
 let lastPomNotify = false;
 let activeModal = null;
 let lastFocusedBeforeModal = null;
+let modalReturnDay = null;
 
 function esc(str) {
   return String(str ?? '')
@@ -110,7 +115,8 @@ async function commit(nextState) {
   await saveState(state);
 }
 
-function openModal(title, bodyHtml, type = '') {
+function openModal(title, bodyHtml, type = '', options = {}) {
+  if (options.returnDay !== undefined) modalReturnDay = options.returnDay || null;
   const overlay = document.getElementById('modal-overlay');
   if (!lastFocusedBeforeModal && overlay.classList.contains('hidden')) {
     lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -124,12 +130,15 @@ function openModal(title, bodyHtml, type = '') {
 }
 
 function closeModal() {
+  const dayToReopen = modalReturnDay;
+  modalReturnDay = null;
   document.getElementById('modal-overlay').classList.add('hidden');
   activeModal = null;
   if (lastFocusedBeforeModal?.isConnected) {
     lastFocusedBeforeModal.focus({ preventScroll: true });
   }
   lastFocusedBeforeModal = null;
+  if (dayToReopen) openDayModal(dayToReopen);
 }
 
 function render() {
@@ -191,7 +200,7 @@ function openRamModal() {
       </form>
       <div class="ram-list">${listHtml}</div>
     </div>
-  `, 'ram');
+  `, 'ram', { returnDay: null });
 }
 
 function openCarryoverModal(overdue) {
@@ -215,7 +224,7 @@ function openCarryoverModal(overdue) {
         <button class="btn btn-primary" type="button" data-action="carryover-apply">Programar hoy</button>
       </div>
     </div>
-  `, 'carryover');
+  `, 'carryover', { returnDay: null });
 }
 
 function openQuickCaptureModal() {
@@ -249,81 +258,130 @@ function openQuickCaptureModal() {
         <button class="btn btn-primary" type="submit">Agregar</button>
       </div>
     </form>
-  `);
+  `, 'capture', { returnDay: null });
 }
 
 function openDayModal(dateISO) {
   const tasks = getTasksForDate(state, dateISO);
   const floating = getFloatingTasks(state, {});
   const settings = getDaySettings(state, dateISO);
-  const cats = getCategories(state);
+  const checkSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+  const trashSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>';
 
-  openModal(`Programar ${dateISO}`, `
+  const rows = tasks.length ? tasks.map((t) => {
+    const isDone = t.status === 'done';
+    const parent = t.parentId ? (state.tasks || []).find((x) => x.id === t.parentId) : null;
+    const subtasks = getSubtasks(state, t.id);
+    const subDone = subtasks.filter((x) => x.status === 'done').length;
+    const progress = (Number(t.segmentsTotal) || 0) > 0
+      ? `<span class="badge badge-accent tabular">${Number(t.segmentsDone) || 0}/${t.segmentsTotal} ${esc(t.segmentUnit || 'segmentos')}</span>`
+      : '';
+    const poms = (Number(t.pomsDone) || 0) > 0
+      ? `<span class="badge tabular">${t.pomsDone}/${t.pomsPlanned || 1} pom</span>`
+      : '';
+    const parentBadge = parent
+      ? `<span class="badge badge-sub task-parent-badge" title="${esc(parent.title)}">${t.relation === 'next' ? 'Siguiente de' : 'Subtarea de'} ${esc(parent.title)}</span>`
+      : '';
+    const subtaskBadge = subtasks.length
+      ? `<span class="badge badge-amber tabular">${subDone}/${subtasks.length} subtareas</span>`
+      : '';
+    return `
+      <div class="day-task-row ${isDone ? 'done' : ''}">
+        <button class="task-check ${isDone ? 'checked' : ''}" type="button" data-action="toggle-task-modal" data-id="${esc(t.id)}" data-date="${dateISO}" aria-label="${isDone ? 'Marcar como pendiente' : 'Marcar como completada'}: ${esc(t.title)}">
+          ${isDone ? checkSvg : ''}
+        </button>
+        <button class="day-task-main" type="button" data-action="edit-task" data-id="${esc(t.id)}" data-date="${dateISO}" aria-label="Editar tarea ${esc(t.title)}">
+          <span class="task-title">${esc(t.title)}</span>
+          <span class="task-meta">
+            ${t.startTime ? `<span class="badge badge-accent tabular">${esc(t.startTime)}</span>` : ''}
+            <span>${t.durationMin}m</span>
+            ${progress}
+            ${poms}
+            ${parentBadge}
+            ${subtaskBadge}
+            ${isDone ? '<span class="badge badge-accent">Completada</span>' : ''}
+          </span>
+        </button>
+        <button class="icon-btn icon-btn-terra" type="button" data-action="delete-task-modal" data-id="${esc(t.id)}" data-date="${dateISO}" title="Quitar del día" aria-label="Quitar ${esc(t.title)} de ${dateISO}">
+          ${trashSvg}
+        </button>
+      </div>`;
+  }).join('') : '<div class="empty-state">Sin tareas para este día. Pulsa "+ Nueva tarea" para agregar una.</div>';
+
+  openModal(`Tareas de ${dateISO}`, `
     <div class="stack">
-      <label class="flex-row" style="cursor:pointer;">
-        <input type="checkbox" data-action="toggle-flex" data-date="${dateISO}" ${settings.flexibleWindow ? 'checked' : ''} />
-        <span>Ventana Flexible para este día</span>
-      </label>
+      <div class="day-modal-head">
+        <label class="flex-row" style="cursor:pointer;font-size:12.5px;">
+          <input type="checkbox" data-action="toggle-flex" data-date="${dateISO}" ${settings.flexibleWindow ? 'checked' : ''} />
+          <span>Ventana Flexible</span>
+        </label>
+        <button class="btn btn-primary btn-sm" type="button" data-action="open-day-create" data-date="${dateISO}">+ Nueva tarea</button>
+      </div>
 
-      <form id="day-task-form" data-date="${dateISO}" class="form-grid" style="border-top:1px solid var(--line);padding-top:10px;">
-        <div class="form-field full">
-          <label>Nueva tarea para ${dateISO}</label>
-          <input id="dt-title" class="input" type="text" required placeholder="Título de la tarea..." />
-        </div>
-        <div class="form-field">
-          <label>Hora inicio</label>
-          <input id="dt-time" class="input" type="time" />
-        </div>
-        <div class="form-field">
-          <label>Duración (min)</label>
-          <input id="dt-dur" class="input" type="number" min="5" max="720" value="30" />
-        </div>
-        <div class="form-field">
-          <label>Energía</label>
-          <select id="dt-energy" class="select">
-            <option value="media">Media</option>
-            <option value="alta">Alta</option>
-            <option value="baja">Baja</option>
-          </select>
-        </div>
-        ${renderTaxonomyChips('day', {}, { categories: cats })}
-        <div class="form-field full">
-          <label class="flex-row"><input id="dt-retro" type="checkbox" /><span>Registrar como retroactiva</span></label>
-        </div>
-        <div class="form-field full">
-          <button class="btn btn-primary btn-sm" type="submit">Agregar al día</button>
-        </div>
-      </form>
+      <div class="day-task-list">${rows}</div>
 
       ${floating.length ? `
-        <div style="border-top:1px solid var(--line);padding-top:10px;">
-          <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Mover flotante a este día</div>
-          <div class="stack">${floating.slice(0, 8).map((t) => `
-            <div class="flex-row" style="justify-content:space-between;font-size:12.5px;">
-              <span>${t.title}</span>
-              <button class="btn btn-sm" type="button" data-action="move-to-date" data-id="${t.id}" data-date="${dateISO}">Mover</button>
-            </div>`).join('')}
+        <details class="day-floating-details">
+          <summary>Mover flotante a este día (${floating.length})</summary>
+          <div class="stack" style="margin-top:8px;">
+            ${floating.map((t) => `
+              <div class="day-floating-row">
+                <span>${esc(t.title)}</span>
+                <button class="btn btn-sm" type="button" data-action="move-to-date" data-id="${esc(t.id)}" data-date="${dateISO}" aria-label="Mover ${esc(t.title)} a ${dateISO}">Mover</button>
+              </div>`).join('')}
           </div>
-        </div>` : ''}
-
-      <div style="border-top:1px solid var(--line);padding-top:10px;">
-        <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Tareas en ${dateISO} (${tasks.length})</div>
-        <div class="stack">
-          ${tasks.length ? tasks.map((t) => `
-            <div class="flex-row" style="justify-content:space-between;font-size:12.5px;">
-              <label class="flex-row" style="cursor:pointer;">
-                <input type="checkbox" data-action="toggle-task-modal" data-id="${t.id}" data-date="${dateISO}" ${t.status === 'done' ? 'checked' : ''} />
-                <span style="${t.status === 'done' ? 'text-decoration:line-through;opacity:0.6;' : ''}">${t.startTime ? t.startTime + ' · ' : ''}${t.title}</span>
-              </label>
-              <button class="btn btn-sm btn-ghost" type="button" data-action="delete-task-modal" data-id="${t.id}" data-date="${dateISO}">Quitar</button>
-            </div>`).join('') : '<div style="font-size:12px;color:var(--ink-muted);">Sin tareas.</div>'}
-        </div>
-      </div>
+        </details>` : ''}
     </div>
-  `);
+  `, 'day', { returnDay: null });
 }
 
-function openEditTaskModal(taskId) {
+function openDayCreateModal(dateISO) {
+  const cats = getCategories(state);
+  openModal(`Nueva tarea · ${dateISO}`, `
+    <form id="day-task-form" data-date="${dateISO}" class="form-grid">
+      <div class="form-field full">
+        <label for="dt-title">Título</label>
+        <input id="dt-title" class="input" type="text" required placeholder="Título de la tarea..." />
+      </div>
+      <div class="form-field">
+        <label for="dt-time">Hora inicio</label>
+        <input id="dt-time" class="input" type="time" />
+      </div>
+      <div class="form-field">
+        <label for="dt-dur">Duración (min)</label>
+        <input id="dt-dur" class="input" type="number" min="5" max="720" value="30" />
+      </div>
+      <div class="form-field">
+        <label for="dt-energy">Energía</label>
+        <select id="dt-energy" class="select">
+          <option value="media">Media</option>
+          <option value="alta">Alta</option>
+          <option value="baja">Baja</option>
+        </select>
+      </div>
+      ${renderTaxonomyChips('day', {}, { categories: cats })}
+      <div class="form-field">
+        <label for="dt-seg-total">Segmentos totales (opcional)</label>
+        <input id="dt-seg-total" class="input" type="number" min="0" max="999" placeholder="Ej. 32" />
+      </div>
+      <div class="form-field">
+        <label for="dt-seg-unit">Unidad (opcional)</label>
+        <input id="dt-seg-unit" class="input" type="text" maxlength="24" placeholder="capítulos, pasos..." />
+      </div>
+      <div class="form-field full">
+        <label class="flex-row"><input id="dt-retro" type="checkbox" /><span>Registrar como retroactiva</span></label>
+      </div>
+      <div class="form-field full">
+        <div class="flex-row" style="justify-content:flex-end;">
+          <button class="btn" type="button" data-action="close-modal">Cancelar</button>
+          <button class="btn btn-primary" type="submit">Agregar tarea</button>
+        </div>
+      </div>
+    </form>
+  `, 'day-create', { returnDay: dateISO });
+}
+
+function openEditTaskModal(taskId, returnDate = null) {
   const task = (state.tasks || []).find((t) => t.id === taskId);
   if (!task) return;
   const today = getTodayISO();
@@ -333,9 +391,14 @@ function openEditTaskModal(taskId) {
   const energyOptions = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja']];
   const durationOptions = [15, 25, 30, 45, 60];
   const currentDuration = Number(task.durationMin) || 30;
+  const currentStatus = task.status || 'pending';
+  const parent = task.parentId ? (state.tasks || []).find((t) => t.id === task.parentId) : null;
+  const subtasks = getSubtasks(state, task.id);
+  const subtasksDone = subtasks.filter((t) => t.status === 'done').length;
 
   openModal('Editar tarea', `
     <form id="edit-task-form" data-id="${esc(task.id)}" class="stack edit-task-form">
+      ${parent ? `<div class="edit-context">${task.relation === 'subtask' ? 'Subtarea de' : 'Siguiente tarea de'}: <strong>${esc(parent.title)}</strong></div>` : ''}
       <div class="form-field">
         <label for="et-title">Título</label>
         <input id="et-title" class="input edit-title-input" type="text" required value="${esc(task.title)}" />
@@ -354,6 +417,18 @@ function openEditTaskModal(taskId) {
             <button class="chip ${quickDate === 'floating' ? 'active' : ''}" type="button" data-action="et-quick-date" data-date="" aria-pressed="${quickDate === 'floating'}">Flotante</button>
           </div>
         </fieldset>
+      </div>
+
+      <div class="edit-row">
+        <div class="form-field" style="flex:1 1 160px;">
+          <label for="et-status">Estado</label>
+          <select id="et-status" class="select">
+            <option value="pending" ${currentStatus === 'pending' ? 'selected' : ''}>Pendiente</option>
+            <option value="done" ${currentStatus === 'done' ? 'selected' : ''}>Completada</option>
+            <option value="cancelled" ${currentStatus === 'cancelled' ? 'selected' : ''}>Cancelada</option>
+          </select>
+        </div>
+        ${currentStatus === 'done' ? `<button class="btn btn-amber btn-sm" type="button" data-action="et-reopen-today" data-id="${esc(task.id)}">Reabrir y traer a Hoy</button>` : ''}
       </div>
 
       <div class="form-grid">
@@ -381,6 +456,41 @@ function openEditTaskModal(taskId) {
         </div>
       </fieldset>
 
+      <fieldset class="chip-field">
+        <legend>Avance por segmentos (opcional)</legend>
+        <div class="form-grid segment-grid">
+          <div class="form-field">
+            <label for="et-seg-done">Completados</label>
+            <input id="et-seg-done" class="input" type="number" min="0" max="999" value="${Number(task.segmentsDone) || 0}" />
+          </div>
+          <div class="form-field">
+            <label for="et-seg-total">Total</label>
+            <input id="et-seg-total" class="input" type="number" min="0" max="999" value="${Number(task.segmentsTotal) || 0}" />
+          </div>
+          <div class="form-field">
+            <label for="et-seg-unit">Unidad</label>
+            <input id="et-seg-unit" class="input" type="text" maxlength="24" placeholder="capítulos, pasos..." value="${esc(task.segmentUnit || '')}" />
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="chip-field subtask-field">
+        <legend>Subtareas (${subtasks.length}${subtasks.length ? ` · ${subtasksDone}/${subtasks.length} completadas` : ''})</legend>
+        ${subtasks.length ? `
+          <div class="subtask-list">
+            ${subtasks.map((st) => `
+              <div class="subtask-item ${st.status === 'done' ? 'done' : ''}">
+                <span class="subtask-dot" aria-hidden="true">${st.status === 'done' ? '✓' : ''}</span>
+                <span class="subtask-title">${esc(st.title)}</span>
+                <span class="badge ${st.date ? 'badge-accent' : ''} tabular">${st.date ? esc(st.date) : 'Flotante'}</span>
+              </div>`).join('')}
+          </div>` : '<div class="subtask-empty">Sin subtareas todavía. Divídela en fases o pasos abajo.</div>'}
+        <div class="form-field">
+          <label for="et-new-subtasks">Agregar subtareas (una por línea)</label>
+          <textarea id="et-new-subtasks" class="textarea" rows="2" placeholder="Ideación&#10;Planeación&#10;Guion"></textarea>
+        </div>
+      </fieldset>
+
       ${renderTaxonomyChips('edit', task)}
 
       <div class="form-field">
@@ -393,7 +503,56 @@ function openEditTaskModal(taskId) {
         <button class="btn btn-primary" type="submit">Guardar cambios</button>
       </div>
     </form>
-  `);
+  `, 'edit-task', { returnDay: returnDate });
+}
+
+function openCompletionModal(taskId, returnDate = null) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task) return;
+  const bits = [];
+  if ((Number(task.segmentsTotal) || 0) > 0) {
+    bits.push(`${Number(task.segmentsDone) || 0}/${task.segmentsTotal} ${task.segmentUnit || 'segmentos'}`);
+  }
+  if ((Number(task.pomsDone) || 0) > 0) {
+    bits.push(`${task.pomsDone}/${task.pomsPlanned || 1} pom`);
+  }
+  const defaultDur = Math.max(5, Math.min(720, Number(task.durationMin) || 30));
+
+  openModal('Tarea completada', `
+    <div class="stack">
+      <div class="completion-summary">
+        <strong>${esc(task.title)}</strong>
+        ${bits.length ? `<span class="completion-meta tabular">${esc(bits.join(' · '))}</span>` : ''}
+      </div>
+      <p class="carryover-hint">¿Quieres derivar una siguiente tarea o subtarea? Se creará como flotante para hacerla el día que quieras.</p>
+      <form id="derive-task-form" data-source-id="${esc(task.id)}" class="stack">
+        <fieldset class="chip-field">
+          <legend>Tipo de derivación</legend>
+          <div class="chip-row">
+            <label class="chip"><input type="radio" name="derive-relation" value="next" checked /><span>Siguiente tarea</span></label>
+            <label class="chip"><input type="radio" name="derive-relation" value="subtask" /><span>Subtarea</span></label>
+          </div>
+        </fieldset>
+        <div class="form-field">
+          <label for="derive-title">Título</label>
+          <input id="derive-title" class="input" type="text" placeholder="Ej. Análisis de la lectura" />
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="derive-dur">Duración (min)</label>
+            <input id="derive-dur" class="input" type="number" min="5" max="720" value="${defaultDur}" />
+          </div>
+          <div class="form-field" style="justify-content:flex-end;">
+            <label class="flex-row"><input id="derive-floating" type="checkbox" checked /><span>Dejar flotante (si no, Hoy)</span></label>
+          </div>
+        </div>
+        <div class="flex-row" style="justify-content:flex-end;flex-wrap:wrap;">
+          <button class="btn" type="button" data-action="close-modal">Solo completar</button>
+          <button class="btn btn-primary" type="submit">Crear derivada</button>
+        </div>
+      </form>
+    </div>
+  `, 'completion', { returnDay: returnDate });
 }
 
 function openImportModal() {
@@ -413,7 +572,7 @@ function openImportModal() {
         </div>
       </div>
     </div>
-  `);
+  `, 'import', { returnDay: null });
 }
 
 function openAiPromptModal() {
@@ -425,7 +584,7 @@ function openAiPromptModal() {
         <button class="btn btn-primary btn-sm" type="button" id="btn-copy-prompt">Copiar Prompt</button>
       </div>
     </div>
-  `);
+  `, 'ai-prompt', { returnDay: null });
 }
 
 function exportJsonBackup() {
@@ -439,9 +598,10 @@ function exportJsonBackup() {
   showToast('Respaldo JSON exportado.');
 }
 
-async function toggleTaskWithDelay(taskId) {
+async function toggleTaskWithDelay(taskId, { returnDay = null } = {}) {
   const current = (state.tasks || []).find((t) => t.id === taskId);
-  const nextStatus = current?.status === 'done' ? 'pending' : 'done';
+  if (!current) return;
+  const nextStatus = current.status === 'done' ? 'pending' : 'done';
   let stamp = null;
   if (nextStatus === 'done') {
     stamp = Date.now();
@@ -451,10 +611,13 @@ async function toggleTaskWithDelay(taskId) {
   }
   await commit(toggleTaskDone(state, taskId));
   if (nextStatus === 'done') {
+    openCompletionModal(taskId, returnDay);
     window.setTimeout(() => {
       const latest = (state.tasks || []).find((t) => t.id === taskId);
       if (latest?.status === 'done' && ui.completedAt[taskId] === stamp) render();
     }, DONE_HIDE_DELAY_MS + 40);
+  } else if (returnDay) {
+    openDayModal(returnDay);
   }
 }
 
@@ -522,8 +685,17 @@ function bindEvents() {
       if (el.dataset.scope === 'floating') ui.showDoneFloating = !ui.showDoneFloating;
       else ui.showDoneDay = !ui.showDoneDay;
       render();
-    } else if (action === 'toggle-task') await toggleTaskWithDelay(el.dataset.id);
-    else if (action === 'delete-task') await commit(deleteTask(state, el.dataset.id));
+    } else if (action === 'toggle-task') await toggleTaskWithDelay(el.dataset.id, { returnDay: null });
+    else if (action === 'task-segment-plus') {
+      const id = el.dataset.id;
+      const before = (state.tasks || []).find((t) => t.id === id);
+      const nextState = incrementTaskSegment(state, id);
+      await commit(nextState);
+      const after = (nextState.tasks || []).find((t) => t.id === id);
+      if (before && before.status !== 'done' && after?.status === 'done') {
+        openCompletionModal(id, modalReturnDay);
+      }
+    } else if (action === 'delete-task') await commit(deleteTask(state, el.dataset.id));
     else if (action === 'move-to-today') {
       await commit(moveTaskToDate(state, el.dataset.id, ui.activeDate));
       showToast('Tarea movida a Hoy.');
@@ -534,11 +706,16 @@ function bindEvents() {
       await commit(moveTaskToDate(state, el.dataset.id, el.dataset.date));
       openDayModal(el.dataset.date);
     } else if (action === 'toggle-task-modal') {
-      await toggleTaskWithDelay(el.dataset.id);
-      openDayModal(el.dataset.date);
+      await toggleTaskWithDelay(el.dataset.id, { returnDay: el.dataset.date });
     } else if (action === 'delete-task-modal') {
       await commit(deleteTask(state, el.dataset.id));
       openDayModal(el.dataset.date);
+    } else if (action === 'open-day-create') {
+      openDayCreateModal(el.dataset.date);
+    } else if (action === 'et-reopen-today') {
+      await commit(updateTask(state, el.dataset.id, { status: 'pending', date: getTodayISO(), startTime: '' }));
+      closeModal();
+      showToast('Tarea reabierta para Hoy.');
     } else if (action === 'set-pom-done') {
       const val = Number(el.dataset.value);
       await commit(updateTask(state, el.dataset.id, { pomsDone: val }));
@@ -606,7 +783,7 @@ function bindEvents() {
     } else if (action === 'open-day-modal') {
       openDayModal(el.dataset.date);
     } else if (action === 'edit-task') {
-      openEditTaskModal(el.dataset.id);
+      openEditTaskModal(el.dataset.id, el.dataset.date || null);
     } else if (action === 'analytics-drill') {
       ui.analyticsCategory = el.dataset.category || '';
       ui.analyticsSubcategory = el.dataset.subcategory || '';
@@ -723,38 +900,87 @@ function bindEvents() {
       e.preventDefault();
       const dateISO = e.target.dataset.date;
       const taxonomy = readTaxonomyChips(e.target, 'day');
+      const segTotal = Math.max(0, Math.min(999, Math.floor(Number(document.getElementById('dt-seg-total')?.value || 0))));
       const res = createTask(state, {
         title: document.getElementById('dt-title').value,
         date: dateISO,
         startTime: document.getElementById('dt-time').value,
         durationMin: Number(document.getElementById('dt-dur').value || 30),
+        segmentsTotal: segTotal,
+        segmentsDone: 0,
+        segmentUnit: document.getElementById('dt-seg-unit')?.value || '',
         ...taxonomy,
         energy: document.getElementById('dt-energy').value,
         retroactive: document.getElementById('dt-retro').checked
       });
       if (res.task) {
         await commit(res.state);
-        openDayModal(dateISO);
+        closeModal();
       }
     }
     if (e.target.id === 'edit-task-form') {
       e.preventDefault();
       const taskId = e.target.dataset.id;
+      const prevTask = (state.tasks || []).find((t) => t.id === taskId);
       const taxonomy = readTaxonomyChips(e.target, 'edit');
       const dateVal = document.getElementById('et-date').value || null;
       const energy = e.target.querySelector('input[name="et-energy"]:checked')?.value || 'media';
-      const nextState = updateTask(state, taskId, {
+      const segTotal = Math.max(0, Math.min(999, Math.floor(Number(document.getElementById('et-seg-total')?.value || 0))));
+      const segDoneRaw = Math.max(0, Math.floor(Number(document.getElementById('et-seg-done')?.value || 0)));
+      const segDone = segTotal > 0 ? Math.min(segTotal, segDoneRaw) : 0;
+      let status = document.getElementById('et-status')?.value || 'pending';
+      if (segTotal > 0 && segDone >= segTotal && status === 'pending') status = 'done';
+      let nextState = updateTask(state, taskId, {
         title: document.getElementById('et-title').value,
         date: dateVal,
         startTime: document.getElementById('et-time').value,
         durationMin: Number(document.getElementById('et-dur').value || 30),
         energy,
         notes: document.getElementById('et-notes').value,
+        segmentsTotal: segTotal,
+        segmentsDone: segDone,
+        segmentUnit: document.getElementById('et-seg-unit')?.value || '',
+        status,
         ...taxonomy
       });
+      let createdSubtasks = 0;
+      const newSubtasksText = document.getElementById('et-new-subtasks')?.value || '';
+      if (newSubtasksText.trim()) {
+        const batch = createSubtaskBatch(nextState, taskId, newSubtasksText);
+        nextState = batch.state;
+        createdSubtasks = batch.count;
+      }
       await commit(nextState);
-      closeModal();
-      showToast('Tarea actualizada.');
+      const after = (nextState.tasks || []).find((t) => t.id === taskId);
+      if (prevTask && prevTask.status !== 'done' && after?.status === 'done') {
+        openCompletionModal(taskId, modalReturnDay);
+      } else {
+        closeModal();
+      }
+      showToast(createdSubtasks ? `Tarea actualizada · +${createdSubtasks} subtarea(s).` : 'Tarea actualizada.');
+    }
+    if (e.target.id === 'derive-task-form') {
+      e.preventDefault();
+      const titleInput = document.getElementById('derive-title');
+      const title = titleInput?.value.trim() || '';
+      if (!title) {
+        showToast('Escribe un título para la tarea derivada.');
+        titleInput?.focus();
+        return;
+      }
+      const relation = e.target.querySelector('input[name="derive-relation"]:checked')?.value || 'next';
+      const isFloating = document.getElementById('derive-floating').checked;
+      const res = createDerivedTask(state, e.target.dataset.sourceId, {
+        title,
+        relation,
+        durationMin: Number(document.getElementById('derive-dur').value || 30),
+        date: isFloating ? null : ui.activeDate
+      });
+      if (res.task) {
+        await commit(res.state);
+        closeModal();
+        showToast(isFloating ? 'Tarea derivada creada como flotante.' : 'Tarea derivada creada para Hoy.');
+      }
     }
   });
 }

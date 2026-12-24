@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bujo-zen-v3';
+const CACHE_NAME = 'bujo-zen-v4';
 const ASSETS = [
   './',
   './index.html',

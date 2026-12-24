@@ -152,6 +152,85 @@ export function incrementPomodoroDone(state, taskId, delta = 1) {
   return updateTask(state, taskId, { pomsDone: next });
 }
 
+export function setTaskSegments(state, taskId, done) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task) return state;
+  const total = Number(task.segmentsTotal) || 0;
+  if (total <= 0) return state;
+  const nextDone = Math.max(0, Math.min(total, Math.round(Number(done) || 0)));
+  const wasComplete = (Number(task.segmentsDone) || 0) >= total && task.status === 'done';
+  const patch = { segmentsDone: nextDone };
+  if (nextDone >= total) patch.status = 'done';
+  else if (wasComplete) patch.status = 'pending';
+  return updateTask(state, taskId, patch);
+}
+
+export function incrementTaskSegment(state, taskId, delta = 1) {
+  const task = (state.tasks || []).find((t) => t.id === taskId);
+  if (!task) return state;
+  if ((Number(task.segmentsTotal) || 0) <= 0) return state;
+  return setTaskSegments(state, taskId, (Number(task.segmentsDone) || 0) + delta);
+}
+
+export function createDerivedTask(state, sourceTaskId, input = {}) {
+  const source = (state.tasks || []).find((t) => t.id === sourceTaskId);
+  if (!source) return { state, task: null };
+  const title = String(input.title || '').trim();
+  if (!title) return { state, task: null };
+  const task = normalizeTask({
+    title,
+    date: input.date ?? null,
+    startTime: input.startTime || '',
+    durationMin: input.durationMin ?? source.durationMin ?? 30,
+    category: source.category,
+    subcategory: source.subcategory,
+    type: source.type,
+    customLabel: source.customLabel,
+    energy: input.energy || source.energy || 'media',
+    notes: input.notes || '',
+    parentId: source.id,
+    relation: input.relation === 'subtask' ? 'subtask' : 'next',
+    segmentsTotal: input.segmentsTotal || 0,
+    segmentsDone: input.segmentsDone || 0,
+    segmentUnit: input.segmentUnit || ''
+  });
+  if (!task) return { state, task: null };
+  return {
+    state: { ...state, tasks: [...(state.tasks || []), task] },
+    task
+  };
+}
+
+export function getSubtasks(state, parentId) {
+  return (state.tasks || []).filter((t) => t.parentId === parentId && t.relation === 'subtask');
+}
+
+export function getSubtaskSummary(state, parentId) {
+  const tasks = getSubtasks(state, parentId);
+  return {
+    total: tasks.length,
+    done: tasks.filter((t) => t.status === 'done').length,
+    tasks
+  };
+}
+
+export function createSubtaskBatch(state, parentId, linesText) {
+  const lines = String(linesText || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-*•\s]+/, '').trim())
+    .filter(Boolean);
+  let nextState = state;
+  const tasks = [];
+  for (const title of lines) {
+    const res = createDerivedTask(nextState, parentId, { title, relation: 'subtask' });
+    if (res.task) {
+      nextState = res.state;
+      tasks.push(res.task);
+    }
+  }
+  return { state: nextState, tasks, count: tasks.length };
+}
+
 export function getCategories(state) {
   const set = new Set(DEFAULT_CATEGORIES);
   for (const t of state.tasks || []) {
